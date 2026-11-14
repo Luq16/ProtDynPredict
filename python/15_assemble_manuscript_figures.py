@@ -26,6 +26,24 @@ RESULTS = BASE / "results" / "ucec"
 FIGURES = RESULTS / "figures"
 OUTDIR = RESULTS / "manuscript_figures"
 
+SUPTITLE_SIZE = 24
+PANEL_LABEL_SIZE = 22
+TITLE_SIZE = 18
+AXIS_LABEL_SIZE = 17
+TICK_LABEL_SIZE = 14
+LEGEND_SIZE = 13
+BOX_TEXT_SIZE = 14
+ANNOTATION_TEXT_SIZE = 13
+
+plt.rcParams.update({
+    "font.size": TICK_LABEL_SIZE,
+    "axes.titlesize": TITLE_SIZE,
+    "axes.labelsize": AXIS_LABEL_SIZE,
+    "xtick.labelsize": TICK_LABEL_SIZE,
+    "ytick.labelsize": TICK_LABEL_SIZE,
+    "legend.fontsize": LEGEND_SIZE,
+})
+
 
 def load_preferred_stage2_predictions():
     improved = RESULTS / "cv_predictions_stage2_improved.npz"
@@ -34,21 +52,39 @@ def load_preferred_stage2_predictions():
     return path, np.load(path)
 
 
+def trim_white_border(img: np.ndarray, pad: int = 18) -> np.ndarray:
+    """Trim white margins from imported PNG panels before composing figures."""
+    if img.ndim != 3 or img.shape[2] < 3:
+        return img
+
+    rgb = img[..., :3]
+    alpha = img[..., 3] if img.shape[2] == 4 else np.ones(img.shape[:2])
+    content = (alpha > 0.02) & np.any(rgb < 0.97, axis=2)
+    if not np.any(content):
+        return img
+
+    ys, xs = np.where(content)
+    y0, y1 = max(int(ys.min()) - pad, 0), min(int(ys.max()) + pad + 1, img.shape[0])
+    x0, x1 = max(int(xs.min()) - pad, 0), min(int(xs.max()) + pad + 1, img.shape[1])
+    return img[y0:y1, x0:x1]
+
+
 def load_png(ax, path: Path, title: str | None = None):
     img = mpimg.imread(str(path))
+    img = trim_white_border(img)
     ax.imshow(img)
     ax.axis("off")
     if title:
-        ax.set_title(title, loc="left", fontsize=12, fontweight="bold")
+        ax.set_title(title, loc="left", fontsize=TITLE_SIZE, fontweight="bold")
 
 
-def panel_label(ax, label: str):
+def panel_label(ax, label: str, x: float = -0.06, y: float = 1.08):
     ax.text(
-        0.0,
-        1.02,
+        x,
+        y,
         f"({label})",
         transform=ax.transAxes,
-        fontsize=14,
+        fontsize=PANEL_LABEL_SIZE,
         fontweight="bold",
         va="bottom",
     )
@@ -57,7 +93,7 @@ def panel_label(ax, label: str):
 def save_fig(fig, name: str):
     OUTDIR.mkdir(parents=True, exist_ok=True)
     out = OUTDIR / name
-    fig.savefig(out, dpi=200, bbox_inches="tight")
+    fig.savefig(out, dpi=300, bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
     print(f"Saved: {out}")
 
@@ -95,7 +131,7 @@ def make_figure_1():
         patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.03,rounding_size=0.08",
                                ec="#1f1f1f", fc="#f6f2e8", lw=1.5)
         ax_a.add_patch(patch)
-        ax_a.text(x + w / 2, y + h / 2, txt, ha="center", va="center", fontsize=12)
+        ax_a.text(x + w / 2, y + h / 2, txt, ha="center", va="center", fontsize=BOX_TEXT_SIZE)
 
     arrows = [
         ((3.8, 8.4), (5.1, 7.45)),
@@ -105,8 +141,8 @@ def make_figure_1():
         ((3.8, 4.4), (5.1, 2.95)),
     ]
     for start, end in arrows:
-        ax_a.add_patch(FancyArrowPatch(start, end, arrowstyle="->", mutation_scale=16, lw=1.5, color="#333333"))
-    ax_a.text(0, 9.6, "ProtDynPredict workflow", fontsize=16, fontweight="bold")
+        ax_a.add_patch(FancyArrowPatch(start, end, arrowstyle="->", mutation_scale=18, lw=1.8, color="#333333"))
+    ax_a.text(0, 9.6, "ProtDynPredict workflow", fontsize=TITLE_SIZE, fontweight="bold")
 
     counts = pd.Series({
         "Sequence": 999,
@@ -117,11 +153,12 @@ def make_figure_1():
     })
     colors = ["#a34a28", "#3f7f6b", "#4d669b", "#c08d2b", "#7b5a9b"]
     ax_b.bar(counts.index, counts.values, color=colors)
-    ax_b.set_title("Safe feature composition", fontsize=14)
+    ax_b.set_title("Safe feature composition", fontsize=TITLE_SIZE)
     ax_b.set_ylabel("Number of features")
-    ax_b.tick_params(axis="x", rotation=25)
+    ax_b.tick_params(axis="x", rotation=35, labelsize=TICK_LABEL_SIZE)
+    ax_b.tick_params(axis="y", labelsize=TICK_LABEL_SIZE)
     for i, v in enumerate(counts.values):
-        ax_b.text(i, v + max(5, v * 0.01), str(v), ha="center", fontsize=11)
+        ax_b.text(i, v + max(5, v * 0.01), str(v), ha="center", fontsize=ANNOTATION_TEXT_SIZE)
     ax_b.set_axis_on()
 
     ax_c.set_xlim(0, 10)
@@ -137,15 +174,15 @@ def make_figure_1():
         patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.03,rounding_size=0.08",
                                ec="#1f1f1f", fc="#eef3f7", lw=1.4)
         ax_c.add_patch(patch)
-        ax_c.text(x + w / 2, y + h / 2, txt, ha="center", va="center", fontsize=12)
+        ax_c.text(x + w / 2, y + h / 2, txt, ha="center", va="center", fontsize=BOX_TEXT_SIZE)
     for start, end in [((3.85, 4.4), (6.1, 4.4)), ((3.85, 4.2), (3.85, 2.0)), ((7.7, 3.8), (7.2, 2.65)), ((7.7, 3.8), (8.5, 2.65))]:
-        ax_c.add_patch(FancyArrowPatch(start, end, arrowstyle="->", mutation_scale=16, lw=1.5, color="#333333"))
-    ax_c.text(0.2, 5.4, "Two-stage classifier", fontsize=14, fontweight="bold")
+        ax_c.add_patch(FancyArrowPatch(start, end, arrowstyle="->", mutation_scale=18, lw=1.8, color="#333333"))
+    ax_c.text(0.2, 5.4, "Two-stage classifier", fontsize=TITLE_SIZE, fontweight="bold")
     ax_c.set_axis_on()
     ax_c.set_xticks([])
     ax_c.set_yticks([])
 
-    fig.suptitle("Figure 1. Study design and analytical framework", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 1. Study design and analytical framework", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_1.png")
 
 
@@ -158,25 +195,26 @@ def make_figure_2():
     ax_c = fig.add_subplot(gs[1, 0])
     ax_d = fig.add_subplot(gs[1, 1])
 
-    stage1_orig = np.load(RESULTS / "cv_predictions_stage1.npz")
+    stage1_base = np.load(RESULTS / "cv_predictions_stage1_baseline_default.npz")
     stage1_imp = np.load(RESULTS / "cv_predictions_stage1_improved.npz")
-    stage2_orig = np.load(RESULTS / "cv_predictions_stage2.npz")
+    stage2_base = np.load(RESULTS / "cv_predictions_stage2_baseline_default.npz")
     _, stage2_imp = load_preferred_stage2_predictions()
 
     roc_specs = [
-        ("Stage 1 improved", stage1_imp["y_true"], stage1_imp["y_proba"], "#b24c2f"),
-        ("Stage 1 original", stage1_orig["y_true"], stage1_orig["y_proba"], "#7d8ea3"),
-        ("Stage 2 improved", stage2_imp["y_true"], stage2_imp["y_proba"], "#2f6b59"),
-        ("Stage 2 original", stage2_orig["y_true"], stage2_orig["y_proba"], "#8f7a48"),
+        ("Stage 1 initial", stage1_base["y_true"], stage1_base["y_proba"], "#7d8ea3"),
+        ("Stage 1 final", stage1_imp["y_true"], stage1_imp["y_proba"], "#b24c2f"),
+        ("Stage 2 initial", stage2_base["y_true"], stage2_base["y_proba"], "#8f7a48"),
+        ("Stage 2 final", stage2_imp["y_true"], stage2_imp["y_proba"], "#2f6b59"),
     ]
     for name, y_true, y_prob, color in roc_specs:
         fpr, tpr, _ = roc_curve(y_true, y_prob)
-        ax_a.plot(fpr, tpr, lw=2.2, color=color, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
-    ax_a.plot([0, 1], [0, 1], "--", color="#666666", lw=1)
+        ax_a.plot(fpr, tpr, lw=3.0, color=color, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
+    ax_a.plot([0, 1], [0, 1], "--", color="#666666", lw=1.5)
     ax_a.set_xlabel("False positive rate")
     ax_a.set_ylabel("True positive rate")
     ax_a.set_title("ROC curves from held-out CV predictions")
-    ax_a.legend(frameon=False, loc="lower right")
+    ax_a.tick_params(labelsize=TICK_LABEL_SIZE)
+    ax_a.legend(frameon=False, loc="lower right", fontsize=LEGEND_SIZE)
     panel_label(ax_a, "A")
 
     load_png(ax_b, FIGURES / "baselines_comparison.png")
@@ -186,7 +224,7 @@ def make_figure_2():
     load_png(ax_d, FIGURES / "threshold_sensitivity.png")
     panel_label(ax_d, "D")
 
-    fig.suptitle("Figure 2. Within-dataset performance and robustness", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 2. Within-dataset performance and robustness", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_2.png")
 
 
@@ -205,7 +243,7 @@ def make_figure_3():
     load_png(ax_c, FIGURES / "feature_ablation.png")
     panel_label(ax_c, "C")
 
-    fig.suptitle("Figure 3. Stage 1 interpretation and ablation", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 3. Stage 1 interpretation and ablation", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_3.png")
 
 
@@ -224,7 +262,7 @@ def make_figure_3_stage2():
     load_png(ax_c, FIGURES / "feature_ablation_stage2.png")
     panel_label(ax_c, "C")
 
-    fig.suptitle("Stage 2 interpretation and ablation", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Stage 2 interpretation and ablation", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_3_stage2.png")
 
 
@@ -239,7 +277,7 @@ def make_figure_4():
     load_png(ax_b, FIGURES / "cross_dataset_confusion.png")
     panel_label(ax_b, "B")
 
-    fig.suptitle("Figure 4. Cross-dataset generalization", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 4. Cross-dataset generalization", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_4.png")
 
 
@@ -254,7 +292,7 @@ def make_figure_5():
     load_png(ax_b, FIGURES / "pathway_enrichment.png")
     panel_label(ax_b, "B")
 
-    fig.suptitle("Figure 5. Orthogonal biological validation", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 5. Orthogonal biological validation", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.98)
     save_fig(fig, "Figure_5.png")
 
 
@@ -327,8 +365,8 @@ def make_figure_6():
     true_plot = pct_df("label", "Up", "Down")
     pred_plot = pct_df("pred_label", "Pred up", "Pred down")
 
-    fig = plt.figure(figsize=(18, 11))
-    gs = GridSpec(1, 2, figure=fig, wspace=0.15)
+    fig = plt.figure(figsize=(22, 12))
+    gs = GridSpec(1, 2, figure=fig, left=0.24, right=0.98, bottom=0.12, top=0.82, wspace=0.42)
     ax_a = fig.add_subplot(gs[0, 0])
     ax_b = fig.add_subplot(gs[0, 1])
 
@@ -338,24 +376,26 @@ def make_figure_6():
     ax_a.barh(y + h / 2, true_plot["Up"], h, color="#b24c2f", label="True up")
     ax_a.barh(y - h / 2, true_plot["Down"], h, color="#406e8e", label="True down")
     ax_a.set_yticks(y)
-    ax_a.set_yticklabels(top_terms, fontsize=10)
+    ax_a.set_yticklabels(top_terms, fontsize=12)
     ax_a.invert_yaxis()
     ax_a.set_xlabel("% annotated proteins")
-    ax_a.set_title("True DE labels")
-    ax_a.legend(frameon=False, loc="lower right")
-    panel_label(ax_a, "A")
+    ax_a.set_title("True DE labels", fontsize=TITLE_SIZE)
+    ax_a.tick_params(axis="x", labelsize=TICK_LABEL_SIZE)
+    ax_a.legend(frameon=False, loc="lower right", fontsize=12)
+    panel_label(ax_a, "A", x=-0.10, y=1.02)
 
     ax_b.barh(y + h / 2, pred_plot["Pred up"], h, color="#cf7c4a", label="Predicted up")
     ax_b.barh(y - h / 2, pred_plot["Pred down"], h, color="#6c88a6", label="Predicted down")
     ax_b.set_yticks(y)
-    ax_b.set_yticklabels(top_terms, fontsize=10)
+    ax_b.set_yticklabels(top_terms, fontsize=12)
     ax_b.invert_yaxis()
     ax_b.set_xlabel("% annotated proteins")
-    ax_b.set_title("Held-out Stage 2 predictions")
-    ax_b.legend(frameon=False, loc="lower right")
-    panel_label(ax_b, "B")
+    ax_b.set_title("Held-out Stage 2 predictions", fontsize=TITLE_SIZE)
+    ax_b.tick_params(axis="x", labelsize=TICK_LABEL_SIZE)
+    ax_b.legend(frameon=False, loc="lower right", fontsize=12)
+    panel_label(ax_b, "B", x=-0.10, y=1.02)
 
-    fig.suptitle("Figure 6. Compartment-direction asymmetry in true and predicted labels", fontsize=18, fontweight="bold", y=0.98)
+    fig.suptitle("Figure 6. Compartment-direction asymmetry in true and predicted labels", fontsize=SUPTITLE_SIZE, fontweight="bold", y=0.96)
     save_fig(fig, "Figure_6.png")
 
 
