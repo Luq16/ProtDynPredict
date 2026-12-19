@@ -795,7 +795,7 @@ def _categorize_feature(name):
                         "CTriad_", "QSO_", "SOCN_")):
         return "Sequence (protr)"
     elif name.startswith("GOslim_"):
-        return "GO-slim binary"
+        return "GO annotation binary"
     elif name.startswith("GO_"):
         return "GO group similarity"
     elif name.startswith("ppi_"):

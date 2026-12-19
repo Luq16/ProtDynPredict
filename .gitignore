@@ -4,4 +4,24 @@ __pycache__/
 data/
 models/
 results/
+!/results/
+/results/*
+# Control and audit scripts behind the published cross-cancer controls.
+# They are code, and the manuscript cites their results, so they are tracked
+# in place: several load one another and read CSVs from this directory, so
+# moving them out of the tree would break them.
+!/results/cross_dataset/
+/results/cross_dataset/*
+!/results/cross_dataset/alignment_audit/
+!/results/ucec/
+/results/ucec/*
+!/results/ucec/supplementary/
+/results/ucec/supplementary/*
+!/results/ucec/supplementary/ucec_feature_sensitivity.csv
+# Evidence for the corrected calibration result reported in the manuscript.
+!/results/ucec/reports/
+/results/ucec/reports/*
+!/results/ucec/reports/calibration_recheck_stage1.json
+!/results/ucec/reports/calibration_recheck_stage2.json
+!/results/ucec/reports/calibration_final_models.json
 .DS_Store

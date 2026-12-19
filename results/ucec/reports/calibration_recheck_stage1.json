@@ -1,0 +1,143 @@
+{
+  "dataset": "ucec",
+  "stage": 1,
+  "n_features": 164,
+  "results": [
+    {
+      "label": "default",
+      "n": 3117,
+      "base_rate": 0.714148219441771,
+      "slopes": {
+        "in_sample": [
+          8.1917,
+          8.2134,
+          8.1464,
+          8.3549,
+          8.2785
+        ],
+        "holdout": [
+          2.6606,
+          2.2546,
+          2.5748,
+          2.2352,
+          2.5891
+        ],
+        "oof": [
+          2.6339,
+          2.5265,
+          2.505,
+          2.8108,
+          2.5408
+        ]
+      },
+      "metrics": {
+        "constant_predictor": {
+          "brier": 0.2041
+        },
+        "uncal": {
+          "brier": 0.1971,
+          "log_loss": 0.589,
+          "auc": 0.7039
+        },
+        "in_sample_sigmoid": {
+          "brier": 0.2063,
+          "log_loss": 0.6783,
+          "auc": 0.7035
+        },
+        "in_sample_isotonic": {
+          "brier": 0.2509,
+          "log_loss": 3.3583,
+          "auc": 0.6477
+        },
+        "holdout_sigmoid": {
+          "brier": 0.1825,
+          "log_loss": 0.5468,
+          "auc": 0.697
+        },
+        "holdout_isotonic": {
+          "brier": 0.1833,
+          "log_loss": 0.5892,
+          "auc": 0.6953
+        },
+        "oof_sigmoid": {
+          "brier": 0.1818,
+          "log_loss": 0.5446,
+          "auc": 0.7035
+        },
+        "oof_isotonic": {
+          "brier": 0.1835,
+          "log_loss": 0.5525,
+          "auc": 0.6969
+        }
+      }
+    },
+    {
+      "label": "tuned",
+      "n": 3117,
+      "base_rate": 0.714148219441771,
+      "slopes": {
+        "in_sample": [
+          8.0778,
+          8.2527,
+          8.0256,
+          8.107,
+          8.3959
+        ],
+        "holdout": [
+          2.7947,
+          2.469,
+          2.8027,
+          2.2725,
+          2.8491
+        ],
+        "oof": [
+          2.7881,
+          2.6995,
+          2.6962,
+          2.9063,
+          2.8488
+        ]
+      },
+      "metrics": {
+        "constant_predictor": {
+          "brier": 0.2041
+        },
+        "uncal": {
+          "brier": 0.2,
+          "log_loss": 0.5894,
+          "auc": 0.7036
+        },
+        "in_sample_sigmoid": {
+          "brier": 0.2038,
+          "log_loss": 0.658,
+          "auc": 0.7029
+        },
+        "in_sample_isotonic": {
+          "brier": 0.2425,
+          "log_loss": 2.4076,
+          "auc": 0.6719
+        },
+        "holdout_sigmoid": {
+          "brier": 0.1829,
+          "log_loss": 0.5474,
+          "auc": 0.6963
+        },
+        "holdout_isotonic": {
+          "brier": 0.1842,
+          "log_loss": 0.607,
+          "auc": 0.693
+        },
+        "oof_sigmoid": {
+          "brier": 0.1819,
+          "log_loss": 0.5445,
+          "auc": 0.7033
+        },
+        "oof_isotonic": {
+          "brier": 0.1818,
+          "log_loss": 0.552,
+          "auc": 0.7025
+        }
+      }
+    }
+  ]
+}

@@ -238,7 +238,13 @@ cat(sprintf("  Mapped %d/%d proteins to STRING\n",
 if (nrow(string_mapped) > 0) {
   string_ids <- string_mapped$STRING_id
   ppi_interactions <- string_db$get_interactions(string_ids)
-  cat(sprintf("  Retrieved %d interactions\n", nrow(ppi_interactions)))
+  # STRINGdb returns every interaction twice with identical endpoints and score.
+  # Left in place the duplicates inflate igraph degree (exactly 2x) and distort
+  # betweenness, so collapse them to unique undirected pairs here.
+  n_raw <- nrow(ppi_interactions)
+  ppi_interactions <- ppi_interactions %>% distinct()
+  cat(sprintf("  Retrieved %d interactions (%d unique after de-duplication)\n",
+              n_raw, nrow(ppi_interactions)))
 } else {
   ppi_interactions <- data.frame(from = character(), to = character(),
                                   combined_score = numeric())

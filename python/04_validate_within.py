@@ -4,21 +4,32 @@
 Rigorous within-experiment validation for ProtDynPredict.
 
 Validation sections:
-  1. Permutation test (1000 shuffles) — empirical p-value for Stage 1 AUC
+  1. Permutation test (1000 shuffles) — empirical p-value for Stage 1 and
+     Stage 2 AUC
   2. Bootstrap confidence intervals (1000 iterations) — 95% CI for AUC, F1, MCC
   3. Threshold sensitivity — AUC stability across FC thresholds
   4. Calibration curve — reliability diagram + Brier score
   5. MNAR simulation — missing-not-at-random robustness check
 
-Input:  data/processed/feature_matrix_train.csv
-        data/raw/de_results.csv
-        models/stage1_model.joblib, models/stage2[_improved]_model.joblib
-        results/cv_predictions_stage1.npz, results/cv_predictions_stage2[_improved].npz
-Output: results/figures/permutation_test.png
-        results/figures/bootstrap_ci.png
-        results/figures/threshold_sensitivity.png
-        results/figures/calibration_curve.png
-        results/reports/within_validation_report.md
+Model variant (--model-variant):
+  improved (default when present): the final non-sequence Optuna-tuned models
+      saved by 13_improved_model.py (models/<ds>/stage{1,2}_improved_model.joblib,
+      results/<ds>/cv_predictions_stage{1,2}_improved.npz). Retraining-based
+      analyses (permutation, threshold sensitivity, MNAR) use the saved
+      hyperparameters, the saved 164-feature non-sequence column list, and the
+      same MiniBatchKMeans / agglomerative protein-family GroupKFold splits
+      used in 13_improved_model.py.
+  original: the full-feature models from 01_train_model.py (legacy behaviour).
+
+Input:  data/<ds>/processed/feature_matrix_train.csv
+        data/<ds>/raw/de_results.csv
+        models/<ds>/stage{1,2}[_improved]_model.joblib
+        results/<ds>/cv_predictions_stage{1,2}[_improved].npz
+Output: results/<ds>/figures/permutation_test.png (both stages)
+        results/<ds>/figures/bootstrap_ci.png
+        results/<ds>/figures/threshold_sensitivity.png
+        results/<ds>/figures/calibration_curve.png
+        results/<ds>/reports/within_validation_report.md
 """
 
 import argparse
@@ -28,7 +39,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import joblib
-from sklearn.model_selection import StratifiedKFold
+from scipy.spatial.distance import pdist, squareform
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.model_selection import GroupKFold, StratifiedKFold
 from sklearn.metrics import (
     roc_auc_score, f1_score, matthews_corrcoef, brier_score_loss,
 )
@@ -89,11 +102,17 @@ def load_train_data(path):
     return X, y_stage1, y_stage2, de_mask, feature_cols, df
 
 
-def _cv_auc(X, y, params, n_folds, seed):
-    """Quick 5-fold stratified CV AUC."""
-    cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+def _cv_auc(X, y, params, n_folds, seed, splits=None):
+    """5-fold CV AUC. Uses the supplied (train_idx, val_idx) splits when given,
+    otherwise StratifiedKFold."""
+    if splits is None:
+        cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+        splits = list(cv.split(X, y))
     aucs = []
-    for train_idx, val_idx in cv.split(X, y):
+    for train_idx, val_idx in splits:
+        if len(np.unique(y[train_idx])) < 2 or len(np.unique(y[val_idx])) < 2:
+            aucs.append(0.5)
+            continue
         clf = xgb.XGBClassifier(**params)
         clf.fit(X[train_idx], y[train_idx],
                 eval_set=[(X[val_idx], y[val_idx])],
@@ -106,34 +125,111 @@ def _cv_auc(X, y, params, n_folds, seed):
     return np.mean(aucs)
 
 
+# --- Protein-family grouping (mirrors 13_improved_model.py exactly) --------
+
+def _build_groups(X, feature_cols, n_min_groups=20):
+    """Cluster proteins into approximate families for grouped CV.
+
+    N > 3000  -> MiniBatchKMeans on AAC_+DC_ descriptors, k = max(20, N // 5)
+    N <= 3000 -> average-linkage agglomerative clustering on cosine distance,
+                 distance_threshold = 0.5
+    """
+    seq_idx = [i for i, c in enumerate(feature_cols)
+               if c.startswith("AAC_") or c.startswith("DC_")]
+    X_seq = X if len(seq_idx) == 0 else X[:, seq_idx]
+
+    n = X_seq.shape[0]
+    if n > 3000:
+        from sklearn.cluster import MiniBatchKMeans
+        n_clusters = max(n_min_groups, n // 5)
+        groups = MiniBatchKMeans(n_clusters=n_clusters,
+                                 random_state=42).fit_predict(X_seq)
+    else:
+        cos_dist = pdist(X_seq, metric="cosine")
+        cos_dist = np.nan_to_num(cos_dist, nan=1.0)
+        dist_matrix = squareform(cos_dist)
+        clustering = AgglomerativeClustering(
+            n_clusters=None, distance_threshold=0.5,
+            metric="precomputed", linkage="average",
+        )
+        groups = clustering.fit_predict(dist_matrix)
+
+    print(f"  Protein groups for CV: {len(np.unique(groups))}")
+    return groups
+
+
+def _get_cv_splits(groups, y, n_folds, seed):
+    """GroupKFold splits when enough groups exist, else StratifiedKFold."""
+    if groups is not None and len(np.unique(groups)) >= n_folds * 2:
+        cv = GroupKFold(n_splits=n_folds)
+        return list(cv.split(np.zeros(len(y)), y, groups))
+    cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+    return list(cv.split(np.zeros(len(y)), y))
+
+
+def _load_stage_model(cfg, stage, variant):
+    """Load saved model dict for a stage. Returns (dict, path) or (None, path)."""
+    name = (f"stage{stage}_improved_model.joblib" if variant == "improved"
+            else f"stage{stage}_model.joblib")
+    path = Path(cfg["model_dir"]) / name
+    if not path.exists():
+        return None, path
+    return joblib.load(path), path
+
+
+def _predictions_path(cfg, stage, variant):
+    """CV prediction file for a stage/variant, falling back to the original."""
+    improved = Path(cfg["results_dir"]) / f"cv_predictions_stage{stage}_improved.npz"
+    original = Path(cfg["results_dir"]) / f"cv_predictions_stage{stage}.npz"
+    if variant == "improved" and improved.exists():
+        return improved
+    return original
+
+
 def _preferred_stage2_predictions_path(cfg):
-    """Prefer improved Stage 2 CV predictions when present."""
-    improved = Path(cfg["results_dir"]) / "cv_predictions_stage2_improved.npz"
-    original = Path(cfg["results_dir"]) / "cv_predictions_stage2.npz"
-    return improved if improved.exists() else original
+    """Prefer improved Stage 2 CV predictions when present (legacy helper)."""
+    return _predictions_path(cfg, 2, "improved")
 
 
 # ---------------------------------------------------------------------------
 # Section 1: Permutation Test
 # ---------------------------------------------------------------------------
 
-def permutation_test(X, y, saved_params, observed_auc, cfg):
-    """Permute labels, retrain, build null AUC distribution."""
-    print("\n--- 1. Permutation Test ---")
+def permutation_test(X, y, saved_params, observed_auc, cfg, splits=None,
+                     stage_label="Stage 1"):
+    """Permute labels, retrain, build null AUC distribution for one stage."""
+    print(f"\n--- 1. Permutation Test [{stage_label}] ---")
     rng = np.random.RandomState(cfg["random_state"])
 
     # Strip early-stopping from params (no eval_set during permutation)
     params = {k: v for k, v in saved_params.items()
               if k != "early_stopping_rounds"}
 
-    null_aucs = []
-    for i in range(cfg["n_permutations"]):
-        y_perm = rng.permutation(y)
-        auc = _cv_auc(X, y_perm, params, cfg["n_folds"], cfg["random_state"])
-        null_aucs.append(auc)
-        if (i + 1) % 10 == 0:
-            print(f"  Shuffle {i + 1}/{cfg['n_permutations']}  "
-                  f"(null AUC = {auc:.3f})")
+    # Pre-generate the label shuffles in the parent process so the null
+    # distribution is reproducible regardless of worker count.
+    n_perm = cfg["n_permutations"]
+    y_perms = [rng.permutation(y) for _ in range(n_perm)]
+
+    n_workers = int(cfg.get("n_perm_workers", 1))
+    if n_workers > 1:
+        # One thread per XGBoost fit; parallelise across permutations instead.
+        from joblib import Parallel, delayed
+        worker_params = dict(params, n_jobs=1)
+        print(f"  Running {n_perm} permutations on {n_workers} workers...", flush=True)
+        null_aucs = Parallel(n_jobs=n_workers, verbose=5, batch_size=4)(
+            delayed(_cv_auc)(X, y_perm, worker_params, cfg["n_folds"],
+                             cfg["random_state"], splits)
+            for y_perm in y_perms
+        )
+    else:
+        null_aucs = []
+        for i, y_perm in enumerate(y_perms):
+            auc = _cv_auc(X, y_perm, params, cfg["n_folds"], cfg["random_state"],
+                          splits=splits)
+            null_aucs.append(auc)
+            if (i + 1) % 10 == 0:
+                print(f"  Shuffle {i + 1}/{n_perm}  (null AUC = {auc:.3f})",
+                      flush=True)
 
     null_aucs = np.array(null_aucs)
     n_ge = np.sum(null_aucs >= observed_auc)
@@ -143,51 +239,77 @@ def permutation_test(X, y, saved_params, observed_auc, cfg):
     print(f"  Null mean    : {null_aucs.mean():.4f} +/- {null_aucs.std():.4f}")
     print(f"  p-value      : {p_value:.4f}")
 
-    # --- Plot ---
-    fig_dir = Path(cfg["figures_dir"])
-    fig_dir.mkdir(parents=True, exist_ok=True)
-
-    fig, ax = plt.subplots(figsize=(7, 4.5))
-    ax.hist(null_aucs, bins=25, color="steelblue", edgecolor="white",
-            alpha=0.8, label="Null distribution")
-    ax.axvline(observed_auc, color="crimson", linewidth=2, linestyle="--",
-               label=f"Observed AUC = {observed_auc:.3f}")
-    ax.set_xlabel("AUC (5-fold CV)")
-    ax.set_ylabel("Count")
-    ax.set_title(f"Permutation Test (n={cfg['n_permutations']}, "
-                 f"p = {p_value:.4f})")
-    ax.legend(loc="upper left")
-    plt.tight_layout()
-    plt.savefig(fig_dir / "permutation_test.png", dpi=150, bbox_inches="tight")
-    plt.close()
-
     return {
         "null_aucs": null_aucs,
         "observed_auc": observed_auc,
         "p_value": p_value,
         "null_mean": float(null_aucs.mean()),
         "null_std": float(null_aucs.std()),
+        "stage_label": stage_label,
+        "n_features": int(X.shape[1]),
+        "n_proteins": int(X.shape[0]),
     }
+
+
+def plot_permutation(perm_results, cfg):
+    """Single-panel plot overlaying the null distributions of all stages run."""
+    if not perm_results:
+        return
+    fig_dir = Path(cfg["figures_dir"])
+    fig_dir.mkdir(parents=True, exist_ok=True)
+
+    colors = {"stage1": ("#7d8ea3", "#b24c2f"), "stage2": ("#c9b27a", "#2f6b59")}
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for stage, res in perm_results.items():
+        null_c, obs_c = colors.get(stage, ("steelblue", "crimson"))
+        label = res["stage_label"]
+        ax.hist(res["null_aucs"], bins=25, color=null_c, edgecolor="white",
+                alpha=0.75, label=f"{label} null (mean = {res['null_mean']:.3f})")
+        ax.axvline(res["observed_auc"], color=obs_c, linewidth=2.2, linestyle="--",
+                   label=f"{label} observed AUC = {res['observed_auc']:.3f} "
+                         f"(p = {res['p_value']:.3f})")
+    ax.set_xlabel("AUC (5-fold CV)")
+    ax.set_ylabel("Count")
+    ax.set_title(f"Permutation test (n = {cfg['n_permutations']} label shuffles per stage)")
+    ax.legend(loc="upper left", fontsize=8, frameon=False)
+    plt.tight_layout()
+    plt.savefig(fig_dir / "permutation_test.png", dpi=150, bbox_inches="tight")
+    plt.close()
+
+    # Also keep per-stage plots for supplementary use
+    for stage, res in perm_results.items():
+        fig, ax = plt.subplots(figsize=(7, 4.5))
+        ax.hist(res["null_aucs"], bins=25, color="steelblue", edgecolor="white",
+                alpha=0.8, label="Null distribution")
+        ax.axvline(res["observed_auc"], color="crimson", linewidth=2, linestyle="--",
+                   label=f"Observed AUC = {res['observed_auc']:.3f}")
+        ax.set_xlabel("AUC (5-fold CV)")
+        ax.set_ylabel("Count")
+        ax.set_title(f"Permutation Test {res['stage_label']} "
+                     f"(n={cfg['n_permutations']}, p = {res['p_value']:.4f})")
+        ax.legend(loc="upper left")
+        plt.tight_layout()
+        plt.savefig(fig_dir / f"permutation_test_{stage}.png", dpi=150,
+                    bbox_inches="tight")
+        plt.close()
 
 
 # ---------------------------------------------------------------------------
 # Section 2: Bootstrap Confidence Intervals
 # ---------------------------------------------------------------------------
 
-def bootstrap_ci(cfg):
+def bootstrap_ci(cfg, variant="improved"):
     """Bootstrap 95% CIs for AUC, F1, MCC from saved CV predictions."""
     print("\n--- 2. Bootstrap Confidence Intervals ---")
     rng = np.random.RandomState(cfg["random_state"])
 
     results = {}
-    for stage, label in [("stage1", "Stage 1"), ("stage2", "Stage 2")]:
-        if stage == "stage2":
-            npz_path = _preferred_stage2_predictions_path(cfg)
-        else:
-            npz_path = Path(cfg["results_dir"]) / f"cv_predictions_{stage}.npz"
+    for stage_n, stage, label in [(1, "stage1", "Stage 1"), (2, "stage2", "Stage 2")]:
+        npz_path = _predictions_path(cfg, stage_n, variant)
         if not npz_path.exists():
             print(f"  {label}: {npz_path} not found, skipping.")
             continue
+        print(f"  {label}: using {npz_path.name}")
 
         data = np.load(npz_path, allow_pickle=True)
         y_true = data["y_true"]
@@ -275,8 +397,12 @@ def bootstrap_ci(cfg):
 # Section 3: Threshold Sensitivity
 # ---------------------------------------------------------------------------
 
-def threshold_sensitivity(X_all, feature_cols, de_df, train_df, saved_params, cfg):
-    """Re-label at various FC thresholds and measure Stage 1 AUC stability."""
+def threshold_sensitivity(X_all, feature_cols, de_df, train_df, saved_params, cfg,
+                          groups=None):
+    """Re-label at various FC thresholds and measure Stage 1 AUC stability.
+
+    When `groups` is given, each threshold subset is evaluated with GroupKFold
+    on the subset's protein-family groups (matching the final-model CV)."""
     print("\n--- 3. Threshold Sensitivity ---")
 
     params = {k: v for k, v in saved_params.items()
@@ -320,7 +446,12 @@ def threshold_sensitivity(X_all, feature_cols, de_df, train_df, saved_params, cf
             threshold_aucs.append(np.nan)
             continue
 
-        auc = _cv_auc(X_sub, y_sub, params, cfg["n_folds"], cfg["random_state"])
+        splits = None
+        if groups is not None:
+            splits = _get_cv_splits(groups[keep], y_sub, cfg["n_folds"],
+                                    cfg["random_state"])
+        auc = _cv_auc(X_sub, y_sub, params, cfg["n_folds"], cfg["random_state"],
+                      splits=splits)
         threshold_aucs.append(auc)
         n_de = np.sum(y_sub == 1)
         n_unch = np.sum(y_sub == 0)
@@ -357,21 +488,26 @@ def threshold_sensitivity(X_all, feature_cols, de_df, train_df, saved_params, cf
 # Section 4: Calibration Curve
 # ---------------------------------------------------------------------------
 
-def calibration_analysis(cfg):
+def calibration_analysis(cfg, variant="improved"):
     """Plot reliability diagram from saved CV predictions."""
     print("\n--- 4. Calibration Curve ---")
 
-    npz_path = Path(cfg["results_dir"]) / "cv_predictions_stage1.npz"
+    npz_path = _predictions_path(cfg, 1, variant)
     if not npz_path.exists():
         print(f"  {npz_path} not found, skipping calibration analysis.")
         return None
+    print(f"  Using {npz_path.name}")
 
     data = np.load(npz_path, allow_pickle=True)
     y_true = data["y_true"]
     y_proba = data["y_proba"]
 
     brier = brier_score_loss(y_true, y_proba)
-    print(f"  Brier score: {brier:.4f}")
+    # Reference: Brier of a constant predictor at the observed base rate
+    base_rate = float(np.mean(y_true))
+    brier_constant = float(np.mean((y_true - base_rate) ** 2))
+    print(f"  Brier score: {brier:.4f}  (constant-predictor reference at "
+          f"base rate {base_rate:.3f}: {brier_constant:.4f})")
 
     fraction_pos, mean_predicted = calibration_curve(
         y_true, y_proba, n_bins=10, strategy="uniform"
@@ -407,6 +543,8 @@ def calibration_analysis(cfg):
 
     return {
         "brier_score": float(brier),
+        "brier_constant": brier_constant,
+        "base_rate": base_rate,
         "fraction_positive": fraction_pos.tolist(),
         "mean_predicted": mean_predicted.tolist(),
     }
@@ -416,7 +554,7 @@ def calibration_analysis(cfg):
 # Section 5: MNAR Simulation
 # ---------------------------------------------------------------------------
 
-def mnar_simulation(X, y_stage1, feature_cols, df, saved_params, cfg):
+def mnar_simulation(X, y_stage1, feature_cols, df, saved_params, cfg, groups=None):
     """Simulate missing-not-at-random: mask least detectable proteins."""
     print("\n--- 5. MNAR Simulation ---")
 
@@ -469,8 +607,11 @@ def mnar_simulation(X, y_stage1, feature_cols, df, saved_params, cfg):
             return None
 
     # Standard CV AUC (for comparison)
+    splits = None
+    if groups is not None:
+        splits = _get_cv_splits(groups, y_stage1, cfg["n_folds"], cfg["random_state"])
     standard_auc = _cv_auc(X, y_stage1, params, cfg["n_folds"],
-                           cfg["random_state"])
+                           cfg["random_state"], splits=splits)
     print(f"  Standard CV AUC   : {standard_auc:.3f}")
 
     # Train on easy, test on hard
@@ -504,7 +645,8 @@ def mnar_simulation(X, y_stage1, feature_cols, df, saved_params, cfg):
 # Report Generation
 # ---------------------------------------------------------------------------
 
-def generate_report(perm_res, boot_res, thresh_res, calib_res, mnar_res, cfg):
+def generate_report(perm_res, boot_res, thresh_res, calib_res, mnar_res, cfg,
+                    model_info=None):
     """Write comprehensive markdown validation report."""
     print("\n--- Generating Report ---")
 
@@ -514,23 +656,39 @@ def generate_report(perm_res, boot_res, thresh_res, calib_res, mnar_res, cfg):
     lines = []
     lines.append("# ProtDynPredict - Within-Experiment Validation Report\n")
     lines.append(f"**Date**: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}\n")
+    if model_info:
+        lines.append(f"**Model variant**: {model_info.get('variant')}  ")
+        lines.append(f"**Stage 1 model**: {model_info.get('s1_path')} "
+                     f"({model_info.get('s1_n_features')} features, "
+                     f"saved overall AUC = {model_info.get('s1_auc'):.4f})  ")
+        if model_info.get("s2_path"):
+            lines.append(f"**Stage 2 model**: {model_info.get('s2_path')} "
+                         f"({model_info.get('s2_n_features')} features, "
+                         f"saved overall AUC = {model_info.get('s2_auc'):.4f})  ")
+        lines.append(f"**CV scheme for retraining analyses**: "
+                     f"{model_info.get('cv_scheme')}\n")
     lines.append("---\n")
 
     # --- Section 1: Permutation Test ---
     lines.append("## 1. Permutation Test\n")
-    if perm_res is not None:
-        lines.append(f"- **Observed AUC**: {perm_res['observed_auc']:.4f}")
-        lines.append(f"- **Null distribution**: mean = {perm_res['null_mean']:.4f}, "
-                     f"SD = {perm_res['null_std']:.4f}")
-        lines.append(f"- **Empirical p-value**: {perm_res['p_value']:.4f}")
-        lines.append(f"- **Number of permutations**: {cfg['n_permutations']}\n")
-        if perm_res['p_value'] < 0.05:
-            lines.append("**Conclusion**: The model significantly outperforms random "
+    if perm_res:
+        lines.append(f"- **Number of permutations per stage**: {cfg['n_permutations']}\n")
+        lines.append("| Stage | N proteins | Features | Observed AUC | Null mean | Null SD | Empirical p |")
+        lines.append("|-------|-----------:|---------:|-------------:|----------:|--------:|------------:|")
+        for stage, res in perm_res.items():
+            lines.append(f"| {res['stage_label']} | {res['n_proteins']} | "
+                         f"{res['n_features']} | {res['observed_auc']:.4f} | "
+                         f"{res['null_mean']:.4f} | {res['null_std']:.4f} | "
+                         f"{res['p_value']:.4f} |")
+        lines.append("")
+        all_sig = all(r["p_value"] < 0.05 for r in perm_res.values())
+        if all_sig:
+            lines.append("**Conclusion**: Each stage significantly outperforms random "
                          "label assignment (p < 0.05). The learned signal is unlikely "
                          "to be an artefact of label structure.\n")
         else:
-            lines.append("**Conclusion**: The model does NOT significantly outperform "
-                         "random label assignment. The learned signal may be spurious.\n")
+            lines.append("**Conclusion**: At least one stage does NOT significantly "
+                         "outperform random label assignment.\n")
         lines.append("![Permutation Test](../figures/permutation_test.png)\n")
     else:
         lines.append("*Permutation test was not run.*\n")
@@ -585,7 +743,12 @@ def generate_report(perm_res, boot_res, thresh_res, calib_res, mnar_res, cfg):
     lines.append("## 4. Calibration Analysis\n")
     if calib_res is not None:
         lines.append(f"- **Brier score**: {calib_res['brier_score']:.4f}")
-        lines.append(f"  (lower is better; 0 = perfect, 0.25 = uninformative)\n")
+        lines.append(f"  (lower is better; 0 = perfect, 0.25 = uninformative at a "
+                     f"50% base rate)")
+        if "brier_constant" in calib_res:
+            lines.append(f"- **Constant-predictor reference**: predicting the base "
+                         f"rate ({calib_res['base_rate']:.3f}) for every protein "
+                         f"gives Brier = {calib_res['brier_constant']:.4f}\n")
         if calib_res['brier_score'] < 0.20:
             lines.append("**Conclusion**: Predicted probabilities are reasonably "
                          "well-calibrated.\n")
@@ -630,10 +793,11 @@ def generate_report(perm_res, boot_res, thresh_res, calib_res, mnar_res, cfg):
     lines.append("---\n")
     lines.append("## Summary\n")
     verdicts = []
-    if perm_res is not None:
-        status = "PASS" if perm_res["p_value"] < 0.05 else "FAIL"
-        verdicts.append(f"| Permutation test | p = {perm_res['p_value']:.4f} | "
-                        f"**{status}** |")
+    if perm_res:
+        for stage, res in perm_res.items():
+            status = "PASS" if res["p_value"] < 0.05 else "FAIL"
+            verdicts.append(f"| Permutation test ({res['stage_label']}) | "
+                            f"p = {res['p_value']:.4f} | **{status}** |")
     if boot_res and "stage1" in boot_res:
         ci = boot_res["stage1"]["ci"]["AUC"]
         status = "PASS" if ci["lo"] > 0.55 else "MARGINAL"
@@ -674,10 +838,20 @@ def main():
                         help="Skip the slow permutation test.")
     parser.add_argument("--permutations", type=int, default=None,
                         help="Number of permutation iterations (default: 1000)")
+    parser.add_argument("--model-variant", choices=["auto", "improved", "original"],
+                        default="auto",
+                        help="Which saved models to validate. 'auto' uses the "
+                             "improved non-sequence models when present.")
+    parser.add_argument("--skip-stage2-permutation", action="store_true",
+                        help="Only permute Stage 1 labels.")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="Parallel workers for the permutation test "
+                             "(each XGBoost fit then uses a single thread).")
     args = parser.parse_args()
 
     if args.permutations is not None:
         CONFIG["n_permutations"] = args.permutations
+    CONFIG["n_perm_workers"] = max(1, args.workers)
 
     print("=" * 60)
     print("  Phase 4: WITHIN-EXPERIMENT VALIDATION")
@@ -694,62 +868,134 @@ def main():
 
     # --- Load data ---
     print("\nLoading training data...")
-    X, y_s1, y_s2, de_mask, feature_cols, df = load_train_data(CONFIG["train_file"])
-    print(f"  {X.shape[0]} proteins, {X.shape[1]} features")
+    X_full, y_s1, y_s2, de_mask, all_feature_cols, df = load_train_data(
+        CONFIG["train_file"])
+    print(f"  {X_full.shape[0]} proteins, {X_full.shape[1]} safe features")
 
-    # --- Load saved model params ---
-    s1_path = Path(CONFIG["model_dir"]) / "stage1_model.joblib"
-    if not s1_path.exists():
+    # --- Resolve model variant ---
+    variant = args.model_variant
+    if variant == "auto":
+        improved_s1 = Path(CONFIG["model_dir"]) / "stage1_improved_model.joblib"
+        variant = "improved" if improved_s1.exists() else "original"
+    print(f"  Model variant: {variant}")
+
+    # --- Load saved Stage 1 model ---
+    s1_saved, s1_path = _load_stage_model(CONFIG, 1, variant)
+    if s1_saved is None:
         raise FileNotFoundError(
-            f"Stage 1 model not found at {s1_path}. Run 01_train_model.py first."
+            f"Stage 1 model not found at {s1_path}. Run 01_train_model.py "
+            f"(original) or 13_improved_model.py (improved) first."
         )
-    s1_saved = joblib.load(s1_path)
     s1_params = s1_saved["params"]
     s1_metrics = s1_saved["metrics"]
     observed_auc = s1_metrics.get("overall_auc", s1_metrics.get("mean_auc", 0.703))
 
-    print(f"  Loaded Stage 1 params (observed AUC = {observed_auc:.3f})")
+    # Feature columns the saved model was trained on (164 non-sequence for
+    # the improved variant, 1163 safe features for the original)
+    s1_cols = list(s1_saved.get("feature_cols", all_feature_cols))
+    missing = [c for c in s1_cols if c not in all_feature_cols]
+    if missing:
+        raise ValueError(f"{len(missing)} model features missing from training "
+                         f"matrix, e.g. {missing[:5]}")
+    col_idx = [all_feature_cols.index(c) for c in s1_cols]
+    X = X_full[:, col_idx]
+    feature_cols = s1_cols
+    print(f"  Loaded Stage 1 params from {s1_path.name} "
+          f"({len(feature_cols)} features, observed AUC = {observed_auc:.4f})")
+
+    # --- Protein-family groups for GroupKFold (as in 13_improved_model.py) ---
+    groups_s1 = None
+    cv_scheme = "StratifiedKFold(5, shuffle=True, random_state=42)"
+    if variant == "improved":
+        print("\nBuilding protein family groups (Stage 1)...")
+        groups_s1 = _build_groups(X_full, all_feature_cols)
+        cv_scheme = ("GroupKFold(5) on protein-family clusters built from AAC+DC "
+                     "descriptors (MiniBatchKMeans k=N//5 for N>3000, "
+                     "agglomerative cosine d=0.5 otherwise), identical to "
+                     "13_improved_model.py; XGBoost hyperparameters are the saved "
+                     "Optuna-tuned values with the saved n_estimators (no early stopping)")
+    splits_s1 = _get_cv_splits(groups_s1, y_s1, CONFIG["n_folds"], CONFIG["random_state"])
+
+    # --- Stage 2 model (for the Stage 2 permutation test) ---
+    s2_saved, s2_path = _load_stage_model(CONFIG, 2, variant)
+    model_info = {
+        "variant": variant,
+        "s1_path": str(s1_path), "s1_n_features": len(feature_cols), "s1_auc": observed_auc,
+        "cv_scheme": cv_scheme,
+    }
+    if s2_saved is not None:
+        s2_metrics = s2_saved["metrics"]
+        model_info.update({
+            "s2_path": str(s2_path),
+            "s2_n_features": len(s2_saved.get("feature_cols", all_feature_cols)),
+            "s2_auc": s2_metrics.get("overall_auc", s2_metrics.get("mean_auc", np.nan)),
+        })
 
     # Ensure output directories exist
     for d in [CONFIG["figures_dir"], CONFIG["reports_dir"]]:
         Path(d).mkdir(parents=True, exist_ok=True)
 
     # -----------------------------------------------------------------------
-    # 1. Permutation Test
+    # 1. Permutation Test (Stage 1, then Stage 2)
     # -----------------------------------------------------------------------
-    perm_res = None
+    perm_res = {}
     if not args.skip_permutation:
-        perm_res = permutation_test(X, y_s1, s1_params, observed_auc, CONFIG)
+        perm_res["stage1"] = permutation_test(
+            X, y_s1, s1_params, observed_auc, CONFIG,
+            splits=splits_s1 if variant == "improved" else None,
+            stage_label="Stage 1 (DE vs Unchanged)")
+
+        if s2_saved is not None and not args.skip_stage2_permutation:
+            s2_cols = list(s2_saved.get("feature_cols", all_feature_cols))
+            s2_idx = [all_feature_cols.index(c) for c in s2_cols]
+            X2 = X_full[de_mask][:, s2_idx]
+            y2 = y_s2[de_mask]
+            s2_auc = model_info["s2_auc"]
+            splits_s2 = None
+            if variant == "improved":
+                print("\nBuilding protein family groups (Stage 2, DE proteins only)...")
+                groups_s2 = _build_groups(X_full[de_mask], all_feature_cols)
+                splits_s2 = _get_cv_splits(groups_s2, y2, CONFIG["n_folds"],
+                                           CONFIG["random_state"])
+            perm_res["stage2"] = permutation_test(
+                X2, y2, s2_saved["params"], s2_auc, CONFIG,
+                splits=splits_s2, stage_label="Stage 2 (Up vs Down)")
+        elif s2_saved is None:
+            print(f"\n  Stage 2 model not found at {s2_path}; skipping Stage 2 permutation.")
+
+        plot_permutation(perm_res, CONFIG)
     else:
         print("\n--- 1. Permutation Test (SKIPPED) ---")
 
     # -----------------------------------------------------------------------
     # 2. Bootstrap CIs
     # -----------------------------------------------------------------------
-    boot_res = bootstrap_ci(CONFIG)
+    boot_res = bootstrap_ci(CONFIG, variant)
 
     # -----------------------------------------------------------------------
     # 3. Threshold Sensitivity
     # -----------------------------------------------------------------------
     thresh_res = threshold_sensitivity(
-        X, feature_cols, CONFIG["de_file"], df, s1_params, CONFIG
+        X, feature_cols, CONFIG["de_file"], df, s1_params, CONFIG, groups=groups_s1
     )
 
     # -----------------------------------------------------------------------
     # 4. Calibration Curve
     # -----------------------------------------------------------------------
-    calib_res = calibration_analysis(CONFIG)
+    calib_res = calibration_analysis(CONFIG, variant)
 
     # -----------------------------------------------------------------------
     # 5. MNAR Simulation
     # -----------------------------------------------------------------------
-    mnar_res = mnar_simulation(X, y_s1, feature_cols, df, s1_params, CONFIG)
+    mnar_res = mnar_simulation(X, y_s1, feature_cols, df, s1_params, CONFIG,
+                               groups=groups_s1)
 
     # -----------------------------------------------------------------------
     # Report
     # -----------------------------------------------------------------------
     report_path = generate_report(
-        perm_res, boot_res, thresh_res, calib_res, mnar_res, CONFIG
+        perm_res, boot_res, thresh_res, calib_res, mnar_res, CONFIG,
+        model_info=model_info,
     )
 
     print("\n" + "=" * 60)
