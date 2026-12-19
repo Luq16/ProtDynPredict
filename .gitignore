@@ -23,4 +23,5 @@ results/
 /results/ucec/reports/*
 !/results/ucec/reports/calibration_recheck_stage1.json
 !/results/ucec/reports/calibration_recheck_stage2.json
+!/results/ucec/reports/calibration_final_models.json
 .DS_Store
