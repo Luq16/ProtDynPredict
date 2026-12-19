@@ -23,20 +23,27 @@ The two donor references can have different sample sizes. Compare each matched t
 Reproduce from the project root with the archived matrices, GO mappings, deduplicated betweenness files, and fixed-panel result table available.
 
 ```sh
-venv/bin/python results/cross_dataset/alignment_audit/matched_pool.py
+python3 results/cross_dataset/alignment_audit/matched_pool.py
+# add --dedup-betweenness to reproduce the superseded, unharmonised run
 ```
 
 ## Results
+
+Values use the betweenness column as stored in the per-cohort feature
+matrices, matching `05_validate_cross.py` and Table S3. An earlier version of
+these scripts substituted a de-duplicated betweenness column that the
+principal analysis does not use; those superseded numbers remain reproducible
+with `--dedup-betweenness`.
 
 AUCs below are unweighted means. The first four rows average six comparisons per stage and subset. The other rows use the three strongest observed single-donor results per stage and subset, with each matched pool sampled at that donor’s class counts. The full-pool model uses all available donor rows.
 
 | Benchmark | Test set | Stage | Single | Matched pool | Full pool | Matched wins by mean AUC |
 |---|---|---:|---:|---:|---:|---:|
-| Each donor | Absent from both tables | 1 | 0.5916 | 0.5958 | 0.6031 | 4/6 |
-| Each donor | Absent from both tables | 2 | 0.6762 | 0.6968 | 0.7097 | 3/6 |
-| Each donor | All | 1 | 0.6722 | 0.6736 | 0.7025 | 3/6 |
-| Each donor | All | 2 | 0.7948 | 0.8056 | 0.8513 | 3/6 |
-| Best observed donor | Absent from both tables | 1 | 0.6076 | 0.5946 | 0.6031 | 1/3 |
-| Best observed donor | Absent from both tables | 2 | 0.7237 | 0.6951 | 0.7097 | 0/3 |
-| Best observed donor | All | 1 | 0.6832 | 0.6715 | 0.7025 | 0/3 |
-| Best observed donor | All | 2 | 0.8136 | 0.8175 | 0.8513 | 1/3 |
+| Each donor | Absent from both tables | 1 | 0.5936 | 0.5961 | 0.6039 | 4/6 |
+| Each donor | Absent from both tables | 2 | 0.6773 | 0.6965 | 0.7090 | 3/6 |
+| Each donor | All | 1 | 0.6731 | 0.6738 | 0.7039 | 3/6 |
+| Each donor | All | 2 | 0.7944 | 0.8055 | 0.8512 | 3/6 |
+| Best observed donor | Absent from both tables | 1 | 0.6095 | 0.5951 | 0.6039 | 1/3 |
+| Best observed donor | Absent from both tables | 2 | 0.7232 | 0.6949 | 0.7090 | 0/3 |
+| Best observed donor | All | 1 | 0.6846 | 0.6717 | 0.7039 | 0/3 |
+| Best observed donor | All | 2 | 0.8132 | 0.8176 | 0.8512 | 1/3 |

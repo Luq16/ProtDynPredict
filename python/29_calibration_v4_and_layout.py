@@ -185,6 +185,11 @@ EDITS = [
     # drifted inputs would fail the run rather than change the numbers
     # quietly. What can still differ is a rebuild of the features upstream.
     ("Archived STRING interaction tables contain each pair twice",
+     "de-duplicating them changes betweenness by at most 1.3e-06",
+     "de-duplicating them changes betweenness by at most 1.5e-06",
+     "Methods 2.5: betweenness bound is cross-cohort (COAD 1.45e-06)"),
+
+    ("Archived STRING interaction tables contain each pair twice",
      "The cross-cancer control results reported here were produced from the "
      "archived network features with de-duplicated betweenness substituted, "
      "so a fresh run of the full pipeline may differ from them in the third "
@@ -317,6 +322,53 @@ def keep_tables_together(doc, log, max_rows=8):
     print(f"  [ok] {split_guard} rows cantSplit, {whole_table} tables bound")
 
 
+CAPTION_RE = re.compile(
+    r"^(Table \d|Figure \d|Supplementary (Figure|Table) S\d)")
+
+
+def bind_captions(doc, log):
+    """Keep every caption whole, and attached to what it describes.
+
+    Table captions sit BEFORE their table, so the caption paragraph needs
+    keep-with-next; binding the table's own rows, as the previous pass did,
+    does nothing for the caption above it. Figure captions sit after their
+    image and are already bound by keep_figures_with_captions, but a long one
+    can still break across a page, so every caption also gets keep-lines.
+    """
+    from docx.text.paragraph import Paragraph
+
+    body = doc.element.body
+    children = list(body.iterchildren())
+    bound = whole = 0
+
+    for i, ch in enumerate(children):
+        if ch.tag != qn("w:tbl"):
+            continue
+        for j in range(i - 1, -1, -1):
+            if children[j].tag != qn("w:p"):
+                break
+            p = Paragraph(children[j], body)
+            p.paragraph_format.keep_with_next = True
+            bound += 1
+            # para_text, not p.text: python-docx ignores runs nested inside a
+            # w:ins, so any caption edited by an earlier tracked pass reads as
+            # empty here and would be walked straight past.
+            if para_text(p).strip():    # stop at the caption itself
+                break
+
+    for p in doc.paragraphs:
+        if CAPTION_RE.match(para_text(p).strip()):
+            p.paragraph_format.keep_together = True
+            whole += 1
+
+    log.append((f"Captions: {bound} paragraphs bound to the table below them, "
+                f"{whole} captions set to keep their lines together",
+                "the Table 1b caption separated from its table across pages "
+                "11-12 and the Figure S1 caption split across pages 29-30",
+                "captions stay whole and with their object"))
+    print(f"  [ok] {bound} caption paragraphs bound, {whole} kept whole")
+
+
 def write_changelog(path, src, out, clean, log):
     r = json.loads((BASE / "results" / "ucec" / "reports"
                     / "calibration_final_models.json").read_text())
@@ -419,6 +471,7 @@ def main():
     fix_table_widths(doc, log)
     keep_tables_together(doc, log)
     keep_figures_with_captions(doc, log)
+    bind_captions(doc, log)
     doc.save(out)
 
     accept_all_revisions(out, clean)

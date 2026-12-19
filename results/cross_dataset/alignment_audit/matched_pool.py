@@ -37,7 +37,7 @@ for name, ds in data.items():
         ds["X"][:, ds["feature_cols"].index("ppi_betweenness")] = edge.dedup.to_numpy()
 print(f"  betweenness: {'de-duplicated (unharmonised)' if SUBSTITUTE_DEDUP else 'as stored, matching the principal analysis'}", flush=True)
 
-ref = pd.read_csv(ROOT / "fixed_panel_check.csv").set_index(["stage","target","donors","subset"])
+ref = pd.read_csv(ROOT / f"fixed_panel_check{SUFFIX}.csv").set_index(["stage","target","donors","subset"])
 params = dict(model["DEFAULT_XGB_PARAMS"], n_jobs=1)
 rows = []
 scores = {}
