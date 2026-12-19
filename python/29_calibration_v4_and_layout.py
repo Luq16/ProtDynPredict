@@ -167,6 +167,28 @@ EDITS = [
      "results.",
      "Discussion (8): rewritten against the final models, claim narrowed"),
 
+    # ── Methods 2.5: state the verified provenance ───────────────────────
+    # Re-executing the control scripts against the current feature matrices
+    # reproduces every published control value exactly (diff 0.0 on all six
+    # targets). matched_pool.py asserts the matrix's betweenness matches the
+    # archived column to 1e-12 before substituting the de-duplicated one, so
+    # drifted inputs would fail the run rather than change the numbers
+    # quietly. What can still differ is a rebuild of the features upstream.
+    ("Archived STRING interaction tables contain each pair twice",
+     "The cross-cancer control results reported here were produced from the "
+     "archived network features with de-duplicated betweenness substituted, "
+     "so a fresh run of the full pipeline may differ from them in the third "
+     "decimal: a perturbation of that size leaves the features essentially "
+     "unchanged but can still move an individual tree split.",
+     "The cross-cancer controls read the same per-cohort feature matrices as "
+     "the principal analysis, with de-duplicated betweenness substituted, "
+     "and reproduce the values reported here exactly when re-executed. A "
+     "fresh run of the upstream feature pipeline, which re-derives the "
+     "network from STRING, may differ in the third decimal, because a "
+     "perturbation of that size leaves the features essentially unchanged "
+     "but can still move an individual tree split.",
+     "Methods 2.5: control provenance verified by re-execution"),
+
     # ── Supplementary Figure S2 caption ──────────────────────────────────
     ("Supplementary Figure S2. Calibration",
      "Before calibration the curve lies above the diagonal across the full "
