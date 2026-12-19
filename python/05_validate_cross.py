@@ -66,6 +66,18 @@ CONFIG = {
     "random_state": 42,
 }
 
+# Prefixes of the non-sequence feature blocks: GO annotations, PPI topology,
+# detectability and pathway context.
+NON_SEQUENCE_PREFIXES = ("GOacc_", "ppi_", "det_", "pw_")
+
+# When --consistent-panel is passed this holds the single feature panel used
+# for every training configuration. Tuned feature restrictions exist only for
+# UCEC, so by default a run uses 136 features when UCEC is a training cohort
+# and 1,110 otherwise, which makes transfers not directly comparable. Fixing
+# the panel removes that asymmetry at the cost of ignoring the stored
+# restrictions.
+CONSISTENT_PANEL: list[str] | None = None
+
 DEFAULT_XGB_PARAMS = {
     "max_depth": 5,
     "learning_rate": 0.1,
@@ -281,6 +293,15 @@ def _load_stage_bundle(dataset_name: str, stage: int) -> dict | None:
 
 def get_model_spec(dataset_name: str, stage: int) -> tuple[dict, list[str] | None]:
     """Return preferred params and optional feature restriction for a dataset/stage."""
+    if CONSISTENT_PANEL is not None:
+        bundle = _load_stage_bundle(dataset_name, stage)
+        stored = dict(bundle.get("params", {})) if bundle else dict(DEFAULT_XGB_PARAMS)
+        stored.setdefault("objective", "binary:logistic")
+        stored.setdefault("eval_metric", "auc")
+        stored.setdefault("n_jobs", -1)
+        stored.setdefault("verbosity", 0)
+        return stored, list(CONSISTENT_PANEL)
+
     bundle = _load_stage_bundle(dataset_name, stage)
     if bundle is not None:
         stored = dict(bundle.get("params", {}))
@@ -777,6 +798,11 @@ def parse_args():
                         help="Dataset names to include")
     parser.add_argument("--figures-dir", default="results/cross_dataset/figures")
     parser.add_argument("--reports-dir", default="results/cross_dataset/reports")
+    parser.add_argument("--consistent-panel", action="store_true",
+                        help="Use one shared non-sequence feature panel for "
+                             "every training configuration, instead of the "
+                             "per-dataset stored restrictions (which exist "
+                             "only for UCEC). Makes transfers comparable.")
     return parser.parse_args()
 
 
@@ -808,6 +834,13 @@ def main():
     # ---- Feature alignment ----
     print("\nAligning features...")
     shared_cols, alignment_info = align_features(datasets)
+
+    if args.consistent_panel:
+        global CONSISTENT_PANEL
+        CONSISTENT_PANEL = [c for c in shared_cols
+                            if c.startswith(NON_SEQUENCE_PREFIXES)]
+        print(f"  Consistent panel: {len(CONSISTENT_PANEL)} non-sequence "
+              f"features used for every training configuration")
 
     if len(shared_cols) == 0:
         print("  ERROR: No shared features across datasets.")
