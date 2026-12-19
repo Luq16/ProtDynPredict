@@ -203,6 +203,14 @@ EDITS = [
      "an individual tree split.",
      "Methods 2.5: single, consistent input stated for all results"),
 
+    # ── Funding, confirmed by the author ─────────────────────────────────
+    ("The author thanks the Clinical Proteomic Tumor Analysis Consortium",
+     "for making the data used in this study publicly available.",
+     "for making the data used in this study publicly available. This "
+     "research received no specific grant from any funding agency in the "
+     "public, commercial, or not-for-profit sectors.",
+     "Acknowledgements: funding declaration added"),
+
     # ── Supplementary Figure S2 caption ──────────────────────────────────
     ("Supplementary Figure S2. Calibration",
      "Before calibration the curve lies above the diagonal across the full "
@@ -272,25 +280,53 @@ def fix_table_widths(doc, log):
     print("  [ok] Table 1a column widths")
 
 
+FIGURE_CAPTION_RE = re.compile(r"^(Figure \d|Supplementary Figure S\d)")
+
+
 def keep_figures_with_captions(doc, log):
-    """Never strand a caption on a page without its figure."""
-    n = 0
-    paras = doc.paragraphs
-    for i, p in enumerate(paras):
-        has_image = bool(p._p.findall(".//" + qn("a:blip")))
-        if not has_image:
+    """Bind an image to its caption, but only where one actually follows.
+
+    In this manuscript the body figures have no caption beneath them -- the
+    figure legends are collected in their own section at the end -- so binding
+    every image to whatever paragraph came next chained Figure 2 through a
+    blank spacer to the Table 1b caption below it, forcing an unrelated figure
+    and table onto the same page and leaving the page before them nearly
+    empty. Bind only when the next non-blank paragraph is a FIGURE caption; a
+    table caption below an image belongs to the table, not the image.
+    """
+    bound = skipped = 0
+    body = doc.element.body
+    children = list(body.iterchildren())
+    from docx.text.paragraph import Paragraph
+
+    for i, ch in enumerate(children):
+        if ch.tag != qn("w:p") or not ch.findall(".//" + qn("a:blip")):
             continue
-        follows = paras[i + 1].text.strip() if i + 1 < len(paras) else ""
-        # An image is followed either by its caption or by a blank spacer
-        # paragraph and then the caption; bind across either.
-        p.paragraph_format.keep_with_next = True
-        n += 1
-        if not follows and i + 2 < len(paras):
-            paras[i + 1].paragraph_format.keep_with_next = True
-    log.append((f"Set keep-with-next on {n} figure paragraphs",
-                "a caption could be pushed onto a page without its figure",
-                "figure and caption now stay together"))
-    print(f"  [ok] keep-with-next on {n} figure paragraphs")
+        img = Paragraph(ch, body)
+        spacers, target = [], None
+        for j in range(i + 1, len(children)):
+            if children[j].tag != qn("w:p"):
+                break
+            nxt = Paragraph(children[j], body)
+            if para_text(nxt).strip():
+                target = nxt
+                break
+            spacers.append(nxt)
+        if target is not None and FIGURE_CAPTION_RE.match(para_text(target).strip()):
+            img.paragraph_format.keep_with_next = True
+            for sp in spacers:
+                sp.paragraph_format.keep_with_next = True
+            bound += 1
+        else:
+            img.paragraph_format.keep_with_next = False
+            skipped += 1
+
+    log.append((f"Figures: {bound} bound to the caption beneath them, "
+                f"{skipped} left free",
+                "every image was bound to whatever followed, chaining Figure 2 "
+                "to the Table 1b caption and emptying the page before it",
+                "only images with a figure caption beneath them are bound"))
+    print(f"  [ok] {bound} figures bound to a caption, {skipped} left free")
 
 
 def keep_tables_together(doc, log, max_rows=8):

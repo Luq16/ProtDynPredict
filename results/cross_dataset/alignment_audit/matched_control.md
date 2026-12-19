@@ -1,10 +1,10 @@
 # Does pooled training still help when the training sets have equal numbers of rows?
 
-This exploratory control uses the same 136 features, matching GO terms by accession and calculating betweenness after removing duplicate interactions. It uses the default settings from `python/05_validate_cross.py` at commit `ed535c2`, including the training class-weight rule. It evaluates the two classification tasks separately. Stage 2 is conditional on a differential-expression label.
+This exploratory control uses the same 136 features, matching GO terms by accession. Betweenness is taken from the stored per-cohort feature matrices without modification, the same values `python/05_validate_cross.py` and Table S3 use. Passing `--dedup-betweenness` instead substitutes a de-duplicated betweenness column, which the principal analysis does not use; that mode reproduces the superseded results this control originally reported. It uses the default settings from `python/05_validate_cross.py` at commit `ed535c2`, including the training class-weight rule. It evaluates the two classification tasks separately. Stage 2 is conditional on a differential-expression label.
 
 ## Design
 
-Each of the three held-out cohorts has two possible donors. For each stage and each donor, sample from the combined training rows without replacement to exactly match the donor's positive and negative counts. Each of 50 draws uses a separate deterministic seed. Both cohorts contribute to each draw. The model seed remains fixed. The analysis fits 600 subsampled models and checks all 36 original full-data AUCs against `fixed_panel_check.csv`.
+Each of the three held-out cohorts has two possible donors. For each stage and each donor, sample from the combined training rows without replacement to exactly match the donor's positive and negative counts. Each of 50 draws uses a separate deterministic seed. Both cohorts contribute to each draw. The model seed remains fixed. The analysis fits 600 subsampled models and checks all 36 original full-data AUCs against `fixed_panel_check.csv`, or `fixed_panel_check_dedup.csv` in the de-duplicated mode.
 
 Evaluate each held-out cohort on two fixed test sets. The first contains all eligible proteins. The second excludes every UniProt ID present in either original donor training table, prior to stage filtering or subsampling. Proteins outside the donor tables can include proteins with ambiguous labels, and all test proteins were measured in the target cohort.
 
