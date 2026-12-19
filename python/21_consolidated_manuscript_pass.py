@@ -227,6 +227,18 @@ def accept_all_revisions(src: Path, dst: Path) -> None:
         # Drop deletions outright.
         for el in root.findall(f".//{W}del"):
             el.getparent().remove(el)
+        # A run can carry w:delText without a w:del parent, which Word still
+        # renders as ordinary text. Those runs are deleted content too.
+        for el in root.findall(f".//{W}delText"):
+            run = el.getparent()
+            if run is not None and run.getparent() is not None:
+                run.getparent().remove(run)
+        # Formatting revisions: keep the new formatting, drop the record of
+        # the old. Leaving these behind marks the document as still revised.
+        for tag in ("rPrChange", "pPrChange", "tblPrChange", "tcPrChange",
+                    "trPrChange", "sectPrChange", "numberingChange"):
+            for el in root.findall(f".//{W}{tag}"):
+                el.getparent().remove(el)
         # Drop paragraph-mark revision flags.
         for tag in (f"{W}ins", f"{W}del"):
             for rpr in root.findall(f".//{W}pPr/{W}rPr"):

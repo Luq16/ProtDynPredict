@@ -78,6 +78,38 @@ NON_SEQUENCE_PREFIXES = ("GOacc_", "ppi_", "det_", "pw_")
 # restrictions.
 CONSISTENT_PANEL: list[str] | None = None
 
+# When --default-params is passed, every configuration -- single-donor and
+# pooled alike -- uses DEFAULT_XGB_PARAMS. Tuned parameters were selected per
+# cohort and differ widely between them (max_depth 4-8, learning rate
+# 0.017-0.118), so mixing them across transfers makes the numbers depend on
+# which cohort happened to donate its tuning.
+FORCE_DEFAULT_PARAMS = False
+
+
+def _pooled_params(donor_params: dict, held_out: str, stage: int) -> dict:
+    """Choose hyperparameters for a model pooled over several donor cohorts.
+
+    There is no principled way to inherit one donor's tuned parameters, so
+    unless they happen to agree this falls back to the shared defaults and
+    reports the substitution. Passing --default-params makes every
+    configuration use the defaults and silences the notice.
+    """
+    present = {k: v for k, v in donor_params.items() if v}
+    if FORCE_DEFAULT_PARAMS or not present:
+        return dict(DEFAULT_XGB_PARAMS)
+
+    keys = ("max_depth", "learning_rate", "n_estimators", "subsample",
+            "min_child_weight")
+    signatures = {tuple(p.get(k) for k in keys) for p in present.values()}
+    if len(signatures) == 1:
+        return dict(next(iter(present.values())))
+
+    donors = ", ".join(sorted(present))
+    print(f"  NOTE: pooled model (held out {held_out}, stage {stage}) has "
+          f"differing tuned parameters across donors [{donors}]; "
+          f"using shared defaults rather than one cohort's tuning")
+    return dict(DEFAULT_XGB_PARAMS)
+
 DEFAULT_XGB_PARAMS = {
     "max_depth": 5,
     "learning_rate": 0.1,
@@ -293,6 +325,12 @@ def _load_stage_bundle(dataset_name: str, stage: int) -> dict | None:
 
 def get_model_spec(dataset_name: str, stage: int) -> tuple[dict, list[str] | None]:
     """Return preferred params and optional feature restriction for a dataset/stage."""
+    if FORCE_DEFAULT_PARAMS:
+        params = dict(DEFAULT_XGB_PARAMS)
+        if CONSISTENT_PANEL is not None:
+            return params, list(CONSISTENT_PANEL)
+        return params, None
+
     if CONSISTENT_PANEL is not None:
         bundle = _load_stage_bundle(dataset_name, stage)
         stored = dict(bundle.get("params", {})) if bundle else dict(DEFAULT_XGB_PARAMS)
@@ -434,12 +472,18 @@ def leave_one_cancer_out(datasets: dict, shared_cols: list[str]) -> list[dict]:
 
         for stage in [1, 2]:
             preferred_sets = []
-            params = None
+            donor_params = {}
             for tn in train_names:
                 params_tn, preferred_cols = get_model_spec(tn, stage)
-                params = params or params_tn
+                donor_params[tn] = params_tn
                 if preferred_cols is not None:
                     preferred_sets.append(set(preferred_cols))
+
+            # A pooled model has no single donor to inherit tuning from.
+            # Taking the first cohort's parameters is an alphabetical accident
+            # that measurably changes the result, so say which cohort is being
+            # used instead of choosing one silently.
+            params = _pooled_params(donor_params, held_out, stage)
             active_shared_cols = shared_cols
             if preferred_sets:
                 preferred_intersection = set.intersection(*preferred_sets)
@@ -803,6 +847,12 @@ def parse_args():
                              "every training configuration, instead of the "
                              "per-dataset stored restrictions (which exist "
                              "only for UCEC). Makes transfers comparable.")
+    parser.add_argument("--default-params", action="store_true",
+                        help="Use DEFAULT_XGB_PARAMS for every configuration "
+                             "instead of per-cohort tuned values, so no "
+                             "transfer depends on which cohort donated its "
+                             "tuning. Combine with --consistent-panel for a "
+                             "fully symmetric protocol.")
     return parser.parse_args()
 
 
@@ -834,6 +884,11 @@ def main():
     # ---- Feature alignment ----
     print("\nAligning features...")
     shared_cols, alignment_info = align_features(datasets)
+
+    if args.default_params:
+        global FORCE_DEFAULT_PARAMS
+        FORCE_DEFAULT_PARAMS = True
+        print("  Hyperparameters: shared defaults for every configuration")
 
     if args.consistent_panel:
         global CONSISTENT_PANEL
