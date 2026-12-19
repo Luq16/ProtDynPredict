@@ -5,6 +5,7 @@ the two-cohort pool without replacement. Keep all evaluation subsets fixed.
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import runpy
+import sys
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
@@ -18,11 +19,23 @@ assert set(data) == {"coad", "luad", "ucec"}
 cols = [c for c in model["align_features"](data)[0]
         if c.startswith(("GOacc_", "ppi_", "det_", "pw_"))]
 assert len(cols) == 136 and sum(c.startswith("GOacc_") for c in cols) == 125
+# The stored feature matrices hold the ORIGINAL betweenness, computed from
+# STRING tables that list each pair twice. Substituting the de-duplicated
+# column makes this control use a different input from the principal analysis
+# in 05_validate_cross.py, which reads the matrix as it stands. The two values
+# differ by at most 1.5e-06, but that is enough to move a tree split and so to
+# shift an AUC in the third decimal. Pass --dedup-betweenness to reproduce the
+# earlier, unharmonised behaviour; the default now matches the principal
+# analysis.
+SUBSTITUTE_DEDUP = "--dedup-betweenness" in sys.argv
+SUFFIX = "_dedup" if SUBSTITUTE_DEDUP else ""
 for name, ds in data.items():
     edge = pd.read_csv(ROOT / f"{name}-edges.csv", index_col="UniProt_ID")
     edge = edge.reindex(ds["df"].UniProt_ID).fillna(0)
     np.testing.assert_allclose(ds["df"].ppi_betweenness, edge.original, atol=1e-12)
-    ds["X"][:, ds["feature_cols"].index("ppi_betweenness")] = edge.dedup.to_numpy()
+    if SUBSTITUTE_DEDUP:
+        ds["X"][:, ds["feature_cols"].index("ppi_betweenness")] = edge.dedup.to_numpy()
+print(f"  betweenness: {'de-duplicated (unharmonised)' if SUBSTITUTE_DEDUP else 'as stored, matching the principal analysis'}", flush=True)
 
 ref = pd.read_csv(ROOT / "fixed_panel_check.csv").set_index(["stage","target","donors","subset"])
 params = dict(model["DEFAULT_XGB_PARAMS"], n_jobs=1)
@@ -91,7 +104,7 @@ with ThreadPoolExecutor(max_workers=4) as pool:
 
 df = pd.DataFrame(rows)
 assert len(df)==24*REPS and df[df.subset=="absent_from_both"].n_shared_test.max()==0
-df.to_csv(ROOT/"matched_draws.csv",index=False)
+df.to_csv(ROOT/f"matched_draws{SUFFIX}.csv",index=False)
 summary = df.groupby(["subset","stage","target","donor"]).agg(
     n_train=("n_train","first"),n_test=("n_test","first"),mean_unique=("n_unique","mean"),
     mean_shared_test=("n_shared_test","mean"),single=("single","first"),full_pool=("full_pool","first"),
@@ -99,7 +112,7 @@ summary = df.groupby(["subset","stage","target","donor"]).agg(
     q025_delta=("delta",lambda x:x.quantile(.025)),q975_delta=("delta",lambda x:x.quantile(.975)),
     wins=("delta",lambda x:(x>0).sum())).reset_index()
 summary["best_single"] = summary.single==summary.groupby(["subset","stage","target"]).single.transform("max")
-summary.to_csv(ROOT/"matched_summary.csv",index=False)
+summary.to_csv(ROOT/f"matched_summary{SUFFIX}.csv",index=False)
 print(summary[summary.best_single].round(5).to_string(index=False))
 print(summary.groupby(["subset","stage"])[["single","full_pool","matched_mean","mean_delta"]].mean())
 # Reproduce the full-pool test AUC intervals without retaining protein-level predictions.
@@ -122,5 +135,5 @@ for stage in (1,2):
             lo,hi=np.quantile(draws,[.025,.975])
             ci.append(dict(stage=stage,target=target,subset=subset,positive=n,negative=m,
                            auc=roc_auc_score(y[mask],pred[mask]),lower=lo,upper=hi))
-pd.DataFrame(ci).to_csv(ROOT/"pooled_test_bootstrap.csv",index=False)
+pd.DataFrame(ci).to_csv(ROOT/f"pooled_test_bootstrap{SUFFIX}.csv",index=False)
 print(pd.DataFrame(ci).round(4).to_string(index=False))

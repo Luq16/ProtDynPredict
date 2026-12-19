@@ -1,7 +1,9 @@
 """From the project root run venv/bin/python results/cross_dataset/alignment_audit/fixed_panel_check.py.
 
 Hold the feature panel and default XGBoost settings constant across donors.
-Use the project's training class-weight rule and deduplicated betweenness.
+Use the project's training class-weight rule. By default the betweenness
+column is left as stored, matching 05_validate_cross.py and Table S3; pass
+--dedup-betweenness to substitute the de-duplicated column instead.
 Score each held-out cohort on the same test proteins for each donor choice.
 """
 from pathlib import Path
@@ -9,6 +11,11 @@ import runpy
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
+
+import sys
+SUBSTITUTE_DEDUP = "--dedup-betweenness" in sys.argv
+SUFFIX = "_dedup" if SUBSTITUTE_DEDUP else ""
+
 
 root = Path(__file__).resolve().parent
 model = runpy.run_path("python/05_validate_cross.py")
@@ -21,7 +28,8 @@ for name, ds in data.items():
     edge = pd.read_csv(root / f"{name}-edges.csv", index_col="UniProt_ID")
     edge = edge.reindex(ds["df"].UniProt_ID).fillna(0)
     np.testing.assert_allclose(ds["df"].ppi_betweenness, edge.original, atol=1e-12)
-    ds["X"][:, ds["feature_cols"].index("ppi_betweenness")] = edge.dedup.to_numpy()
+    if SUBSTITUTE_DEDUP:
+        ds["X"][:, ds["feature_cols"].index("ppi_betweenness")] = edge.dedup.to_numpy()
 
 rows = []
 for stage in (1, 2):
@@ -47,7 +55,7 @@ for stage in (1, 2):
                                  auc=roc_auc_score(yt[ix],score[ix])))
 df = pd.DataFrame(rows)
 assert len(df) == 36 and df.auc.notna().all()
-df.to_csv(root/"fixed_panel_check.csv",index=False)
+df.to_csv(root/f"fixed_panel_check{SUFFIX}.csv",index=False)
 single = df[~df.donors.str.contains("[+]")]
 keys = ["subset","stage","target"]
 ref = single.groupby(keys).auc.agg(["mean","max"])

@@ -167,6 +167,16 @@ EDITS = [
      "results.",
      "Discussion (8): rewritten against the final models, claim narrowed"),
 
+    # ── Discussion: harmonised control values ────────────────────────────
+    # The controls substituted a de-duplicated betweenness column that the
+    # principal analysis does not use. Re-run without that substitution they
+    # read exactly the matrix Table S3 was produced from: 18 of 18 transfer
+    # AUCs then match Table S3, against 3 of 18 with it.
+    ("Predictive performance was further reduced for proteins absent",
+     "(mean Stage 1 AUC = 0.603, mean Stage 2 AUC = 0.710)",
+     "(mean Stage 1 AUC = 0.604, mean Stage 2 AUC = 0.709)",
+     "Discussion: control AUCs harmonised with the principal analysis"),
+
     # ── Methods 2.5: state the verified provenance ───────────────────────
     # Re-executing the control scripts against the current feature matrices
     # reproduces every published control value exactly (diff 0.0 on all six
@@ -180,14 +190,13 @@ EDITS = [
      "so a fresh run of the full pipeline may differ from them in the third "
      "decimal: a perturbation of that size leaves the features essentially "
      "unchanged but can still move an individual tree split.",
-     "The cross-cancer controls read the same per-cohort feature matrices as "
-     "the principal analysis, with de-duplicated betweenness substituted, "
-     "and reproduce the values reported here exactly when re-executed. A "
-     "fresh run of the upstream feature pipeline, which re-derives the "
-     "network from STRING, may differ in the third decimal, because a "
-     "perturbation of that size leaves the features essentially unchanged "
-     "but can still move an individual tree split.",
-     "Methods 2.5: control provenance verified by re-execution"),
+     "All results reported here, principal and control alike, are computed "
+     "from the stored per-cohort feature matrices, which carry the "
+     "pre-de-duplication betweenness. A rebuild of the upstream feature "
+     "pipeline would differ in the third decimal, because a perturbation of "
+     "that size leaves the features essentially unchanged but can still move "
+     "an individual tree split.",
+     "Methods 2.5: single, consistent input stated for all results"),
 
     # ── Supplementary Figure S2 caption ──────────────────────────────────
     ("Supplementary Figure S2. Calibration",
@@ -201,8 +210,10 @@ EDITS = [
 ]
 
 # Table 1a: widths in twentieths of a point. The row must still total 9360,
-# the usable width between the margins.
-TABLE1A_WIDTHS = [2600, 950, 950, 850, 850, 950, 2210]
+# the usable width between the margins. "Features" needs room for the whole
+# word and for "~579+164"; the last column held 1.53 inches for five-character
+# p-values, so the space comes from there.
+TABLE1A_WIDTHS = [2600, 1250, 950, 850, 850, 950, 1910]
 
 
 def apply_edits(doc, log):
@@ -275,6 +286,35 @@ def keep_figures_with_captions(doc, log):
                 "a caption could be pushed onto a page without its figure",
                 "figure and caption now stay together"))
     print(f"  [ok] keep-with-next on {n} figure paragraphs")
+
+
+def keep_tables_together(doc, log, max_rows=8):
+    """Stop a row breaking mid-cell, and keep short tables on one page.
+
+    cantSplit prevents a single row from straddling a page break. For a table
+    short enough to fit on one page, keep-with-next on every row but the last
+    also stops the table itself being divided -- which is what split the Stage
+    2 ablation table across two pages.
+    """
+    split_guard = whole_table = 0
+    for t in doc.tables:
+        rows = t.rows
+        bind = len(rows) <= max_rows
+        for i, row in enumerate(rows):
+            trPr = row._tr.get_or_add_trPr()
+            if trPr.find(qn("w:cantSplit")) is None:
+                trPr.append(trPr.makeelement(qn("w:cantSplit"), {}))
+                split_guard += 1
+            if bind and i < len(rows) - 1:
+                for cell in row.cells:
+                    for p in cell.paragraphs:
+                        p.paragraph_format.keep_with_next = True
+        whole_table += bind
+    log.append((f"Table layout: {split_guard} rows set not to split, "
+                f"{whole_table} short tables bound to one page",
+                "the Stage 2 ablation table divided across pages 14-15",
+                "rows cannot straddle a page break"))
+    print(f"  [ok] {split_guard} rows cantSplit, {whole_table} tables bound")
 
 
 def write_changelog(path, src, out, clean, log):
@@ -377,6 +417,7 @@ def main():
     doc = Document(out)
     apply_edits(doc, log)
     fix_table_widths(doc, log)
+    keep_tables_together(doc, log)
     keep_figures_with_captions(doc, log)
     doc.save(out)
 
