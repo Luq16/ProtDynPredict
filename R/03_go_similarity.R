@@ -26,6 +26,10 @@ CONFIG <- list(
   input_file  = sprintf("data/%s/processed/protein_metadata.rds", DATASET),
   output_file = sprintf("data/%s/processed/go_features.csv", DATASET),
   go_slim_output = sprintf("data/%s/processed/go_slim_matrix.csv", DATASET),
+  # Records which GO accession each GOslim_N column denotes. The top-150 terms
+  # are selected per dataset, so GOslim_N means a DIFFERENT term in each cohort;
+  # anything comparing cohorts must join on GO accession, never column name.
+  go_slim_mapping_output = sprintf("data/%s/processed/go_slim_mapping.csv", DATASET),
   # Thresholds for labeling (must match 06_assemble_features.R)
   fc_threshold    = 0.5,
   pval_threshold  = 0.05,
@@ -221,6 +225,14 @@ cat("Saving GO features...\n")
 dir.create(dirname(CONFIG$output_file), recursive = TRUE, showWarnings = FALSE)
 write_csv(go_combined, CONFIG$output_file)
 write_csv(go_slim_df, CONFIG$go_slim_output)
+
+# Persist the column -> GO accession mapping so cross-cohort code can align on
+# biological identity rather than on positional column names.
+go_slim_mapping <- go_term_freq %>%
+  mutate(idx = seq_len(n()),
+         TERM = AnnotationDbi::Term(GOTERM[GO])) %>%
+  dplyr::select(idx, GO, ONTOLOGY, TERM, n)
+write_csv(go_slim_mapping, CONFIG$go_slim_mapping_output)
 
 cat(sprintf("\n=== Done ===\n"))
 cat(sprintf("  Proteins:          %d\n", nrow(go_combined)))

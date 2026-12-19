@@ -91,6 +91,60 @@ def _is_leaky(col_name: str) -> bool:
     return any(col_name.startswith(p) for p in LEAKY_PREFIXES)
 
 
+def _rename_goslim_to_accession(df: pd.DataFrame, dataset: str) -> pd.DataFrame:
+    """Rename GOslim_N columns to their GO accession for this dataset.
+
+    R/03_go_similarity.R picks each cohort's own 150 most frequent GO terms and
+    names them positionally, so GOslim_7 denotes a DIFFERENT term in each cohort
+    (only 2 of 150 indices agree across ucec/coad/luad). Aligning cross-dataset
+    features by column name therefore trains on one cohort's terms and tests on
+    another's. Renaming to GOacc_<accession> makes the name-based intersection
+    in align_features() match on biological identity instead.
+    """
+    mapping_path = (Path(CONFIG["data_root"]) / dataset / "processed"
+                    / "go_slim_mapping.csv")
+    if not mapping_path.exists():
+        raise FileNotFoundError(
+            f"Missing GO-slim mapping for '{dataset}' at {mapping_path}. "
+            "Cross-dataset GO features cannot be aligned safely without it; "
+            "regenerate it with R/03_go_similarity.R."
+        )
+
+    renames = {old: new for old, new in _goslim_accession_map(dataset).items()
+               if old in df.columns}
+
+    stale = [c for c in df.columns
+             if c.startswith("GOslim_") and c not in renames]
+    if stale:
+        raise ValueError(
+            f"{dataset}: {len(stale)} GOslim columns have no mapping entry "
+            f"(e.g. {stale[:3]}); the mapping and feature matrix are out of sync."
+        )
+
+    return df.rename(columns=renames)
+
+
+def _goslim_accession_map(dataset: str) -> dict[str, str]:
+    """GOslim_N -> GOacc_<accession> for one dataset, from its saved mapping."""
+    mapping_path = (Path(CONFIG["data_root"]) / dataset / "processed"
+                    / "go_slim_mapping.csv")
+    if not mapping_path.exists():
+        raise FileNotFoundError(
+            f"Missing GO-slim mapping for '{dataset}' at {mapping_path}. "
+            "Cross-dataset GO features cannot be aligned safely without it; "
+            "regenerate it with R/03_go_similarity.R."
+        )
+    mapping = pd.read_csv(mapping_path)
+    return {f"GOslim_{int(row.idx)}": f"GOacc_{row.GO}"
+            for row in mapping.itertuples()}
+
+
+def _translate_goslim_cols(cols: list[str], dataset: str) -> list[str]:
+    """Rewrite any GOslim_N names in a stored column list to accessions."""
+    renames = _goslim_accession_map(dataset)
+    return [renames.get(c, c) for c in cols]
+
+
 def _feature_path(dataset: str) -> Path:
     """Return the expected path for a dataset's feature matrix."""
     return Path(CONFIG["data_root"]) / dataset / "processed" / "feature_matrix_train.csv"
@@ -107,6 +161,7 @@ def load_dataset(dataset_name: str) -> dict | None:
         return None
 
     df = pd.read_csv(path)
+    df = _rename_goslim_to_accession(df, dataset_name)
     feature_cols = [c for c in df.columns
                     if c not in META_COLS and not _is_leaky(c)]
 
@@ -239,6 +294,12 @@ def get_model_spec(dataset_name: str, stage: int) -> tuple[dict, list[str] | Non
             feature_cols = bundle.get("feature_cols") or bundle.get("nonseq_cols")
         elif bundle.get("feature_type") == "full":
             feature_cols = bundle.get("feature_cols")
+        # Bundles were saved before GO columns were keyed on accession, so the
+        # stored restriction still names GOslim_N. Translate it into this
+        # dataset's accessions, otherwise the restriction silently drops every
+        # GO feature.
+        if feature_cols is not None:
+            feature_cols = _translate_goslim_cols(feature_cols, dataset_name)
         return stored, feature_cols
     print("  Using default XGBoost parameters")
     return dict(DEFAULT_XGB_PARAMS), None
