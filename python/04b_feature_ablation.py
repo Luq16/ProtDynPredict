@@ -40,7 +40,7 @@ CATEGORIES = {
         "AAC_", "DC_", "CTriad_", "CTDC_", "CTDT_", "CTDD_",
         "QSO_", "APseAAC_", "PseAAC_",
     ],
-    "GO-slim":       ["GOslim_"],
+    "GO annotations": ["GOslim_"],
     "PPI network":   ["ppi_"],
     "Detectability": ["det_"],
     "Pathway":       ["pw_"],

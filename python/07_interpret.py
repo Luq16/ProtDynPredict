@@ -84,7 +84,7 @@ def categorize_feature(name):
                         "CTriad_", "QSO_", "SOCN_")):
         return "Sequence (protr)"
     elif name.startswith("GOslim_"):
-        return "GO-slim binary"
+        return "GO annotation binary"
     elif name.startswith("GO_"):
         return "GO group similarity"
     elif name.startswith("ppi_"):
@@ -214,7 +214,7 @@ def analyze_stage(model_path, X, feature_cols, stage_name, output_dir):
     fig, ax = plt.subplots(figsize=(8, 5))
     colors = {
         "Sequence (protr)": "#4C72B0",
-        "GO-slim binary": "#55A868",
+        "GO annotation binary": "#55A868",
         "GO group similarity": "#C44E52",
         "PPI network": "#8172B2",
         "Pathway context": "#CCB974",
@@ -400,7 +400,7 @@ def main():
     if s1_categories is not None:
         network_pct = s1_categories.get("PPI network", 0) + s1_categories.get("Pathway context", 0)
         sequence_pct = s1_categories.get("Sequence (protr)", 0)
-        go_pct = s1_categories.get("GO-slim binary", 0) + s1_categories.get("GO group similarity", 0)
+        go_pct = s1_categories.get("GO annotation binary", 0) + s1_categories.get("GO group similarity", 0)
 
         lines.append("## Key Insight\n")
         if network_pct > 50:
