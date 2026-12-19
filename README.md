@@ -2,16 +2,22 @@
 
 **Predicting Protein Expression Dynamics from Intrinsic Features**
 
+**Author:** Luqman Awoniyi
+
 ProtDynPredict is a machine learning framework that predicts whether a protein will be differentially expressed in cancer using only protein-intrinsic properties — no prior expression data required. The model uses subcellular localization, GO annotations, PPI network topology, and mass spectrometry detectability features to classify proteins as upregulated, downregulated, or unchanged.
 
 ## Key Findings
 
-- **Stage 1** (DE vs. unchanged): AUC = 0.709 (permutation p < 0.001)
-- **Stage 2** (up vs. down): AUC = 0.709 (95% CI: 0.688–0.731)
+- **Stage 1** (DE vs. unchanged): AUC = 0.709 (95% CI: 0.690–0.729; permutation p = 0.001, 1,000 permutations)
+- **Stage 2** (up vs. down): AUC = 0.753 (95% CI: 0.732–0.772; permutation p = 0.001, 1,000 permutations)
 - Outperforms all baselines including k-NN (AUC = 0.587) and label propagation (AUC = 0.569)
-- GO-slim annotations (subcellular localization) carry the strongest predictive signal
-- Cross-dataset generalization across 3 CPTAC cancer types (mean pairwise AUC = 0.647)
+- GO annotations (subcellular localization) carry the strongest predictive signal
+- Cross-dataset generalization across 3 CPTAC cancer types: mean pairwise AUC = 0.734,
+  mean leave-one-cancer-out AUC = 0.778, under a single 136-feature panel aligned by GO
+  accession with shared default hyperparameters
 - Strong RNA-protein concordance in orthogonal validation (Spearman rho = 0.764)
+- Platt scaling, fitted on inner out-of-fold predictions, lowers the Stage 1 Brier
+  score from 0.197 to 0.182, below the 0.204 of a constant base-rate predictor
 
 ## Model Architecture
 
@@ -20,13 +26,13 @@ A two-stage XGBoost classifier:
 1. **Stage 1**: Differentially expressed vs. unchanged
 2. **Stage 2**: Upregulated vs. downregulated (for Stage 1 positives)
 
-Trained on 164 non-sequence features (GO-slim, PPI, detectability, pathway) after feature ablation showed that 999 sequence-derived descriptors introduce collinearity-induced noise.
+Trained on 164 non-sequence features (GO annotations, PPI, detectability, pathway) after feature ablation showed that 999 sequence-derived descriptors introduce collinearity-induced noise.
 
 ## Features
 
 | Category | Count | Description |
 |----------|-------|-------------|
-| GO-slim annotations | 150 | Binary membership across BP, MF, CC ontologies |
+| GO annotations | 150 | Binary membership across BP, MF, CC ontologies |
 | PPI network | 3 | Degree, clustering coefficient, betweenness centrality |
 | Detectability | 10 | Tryptic peptides, GRAVY, MW, pI, etc. |
 | Pathway context | 1 | KEGG pathway membership count |

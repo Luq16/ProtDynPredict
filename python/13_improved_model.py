@@ -20,7 +20,8 @@ After initial comparison, the best XGBoost variant gets Optuna tuning.
 Methodological safeguards:
   - PCA is fit inside each CV fold on training data only (no leakage)
   - Early stopping uses a nested held-out set, not the evaluation fold
-  - Platt calibration trains on full fold, fits sigmoid on nested held-out
+  - Platt calibration trains on full fold, fits sigmoid on inner out-of-fold
+    predictions (never on the base model's own training rows)
   - All XGBoost variants use identical default params for fair comparison
   - Holm-Bonferroni correction for multiple model comparisons
 
@@ -467,12 +468,21 @@ def optimize_xgb(X, y, splits, n_trials, seed, name, X_seq=None,
 # ── Platt Calibration ────────────────────────────────────────────────────
 
 def calibrate_and_evaluate(X, y, params, splits, name, X_seq=None,
-                            X_nonseq=None, pca_variance=0.95, use_pca=False):
-    """Platt calibration: train base on full training fold, fit sigmoid
-    on a nested held-out portion, evaluate on true validation fold.
+                            X_nonseq=None, pca_variance=0.95, use_pca=False,
+                            groups=None, n_inner=5):
+    """Platt calibration: train base on full training fold, fit sigmoid on
+    inner out-of-fold predictions, evaluate on true validation fold.
 
     The base model is trained on the FULL training fold (no data reduction),
     so AUC is directly comparable to uncalibrated variants.
+
+    The sigmoid is fitted to inner out-of-fold predictions spanning the whole
+    training fold, respecting the protein-family grouping. An earlier version
+    fitted it to predictions the full-fold model made for its OWN training
+    rows. Those in-sample probabilities sit near 0 and 1, so the fitted
+    sigmoid was far too steep (mean slope ~8 against ~2.6 here) and sharpened
+    validation probabilities that needed shrinking, which made calibration
+    look harmful when it is not. See 25_calibration_recheck.py.
     """
     from sklearn.linear_model import LogisticRegression as _LR
 
@@ -500,17 +510,36 @@ def calibrate_and_evaluate(X, y, params, splits, name, X_seq=None,
         base_clf = xgb.XGBClassifier(**base_params)
         base_clf.fit(X_train, y[train_idx], verbose=False)
 
-        # Nested split for Platt fitting
-        rng = np.random.RandomState(RANDOM_STATE + fold + 100)
-        n_train = len(train_idx)
-        perm = rng.permutation(n_train)
-        n_cal = max(int(n_train * 0.2), 50)
-        cal_rows = perm[:n_cal]
+        # Inner out-of-fold predictions over the training fold. Each row is
+        # scored by a model that did not see it, so these probabilities
+        # reflect genuine generalisation rather than memorisation.
+        y_tr = y[train_idx]
+        if groups is not None:
+            g_tr = np.asarray(groups)[train_idx]
+        else:
+            g_tr = None
+        if g_tr is not None and len(np.unique(g_tr)) >= n_inner * 2:
+            inner = list(GroupKFold(n_splits=n_inner).split(X_train, y_tr, g_tr))
+        else:
+            inner = list(StratifiedKFold(
+                n_inner, shuffle=True,
+                random_state=RANDOM_STATE + fold).split(X_train, y_tr))
 
-        # Fit Platt sigmoid on calibration subset's predictions
-        cal_proba = base_clf.predict_proba(X_train[cal_rows])[:, 1].reshape(-1, 1)
+        oof = np.full(len(y_tr), np.nan)
+        for inner_tr, inner_va in inner:
+            if len(np.unique(y_tr[inner_tr])) < 2:
+                continue
+            inner_clf = xgb.XGBClassifier(**base_params)
+            inner_clf.fit(X_train[inner_tr], y_tr[inner_tr], verbose=False)
+            oof[inner_va] = inner_clf.predict_proba(X_train[inner_va])[:, 1]
+        if np.isnan(oof).any():
+            raise RuntimeError(
+                f"inner calibration folds left {int(np.isnan(oof).sum())} "
+                f"training rows unscored in fold {fold}")
+
+        # Fit Platt sigmoid on the out-of-fold predictions
         platt = _LR(max_iter=1000)
-        platt.fit(cal_proba, y[train_idx][cal_rows])
+        platt.fit(oof.reshape(-1, 1), y_tr)
 
         # Evaluate on validation fold
         y_proba_uncal = base_clf.predict_proba(X_val)[:, 1]
@@ -664,7 +693,9 @@ def generate_report(all_results, baseline_result, pca_info, cal_result,
     lines.append("- All XGBoost variants use identical default hyperparameters for fair comparison")
     lines.append("- PCA is fit inside each CV fold on training data only (no leakage)")
     lines.append("- Early stopping uses a nested 15% held-out from the training fold, not the evaluation fold")
-    lines.append("- Platt calibration trains on the full training fold; sigmoid is fit on a nested 20% held-out")
+    lines.append("- Platt calibration trains the base model on the full training fold; the sigmoid is fit on")
+    lines.append("  inner out-of-fold predictions spanning that fold, grouped by protein family, so no")
+    lines.append("  calibration target is an in-sample prediction")
     lines.append("- Best variant receives Optuna tuning (50 trials) as a follow-up")
     lines.append("- p-values are corrected for multiple comparisons using Holm-Bonferroni\n")
 
@@ -956,19 +987,19 @@ def main():
     if best_is_nonseq:
         cal_result = calibrate_and_evaluate(
             X_nonseq, y, default_xgb_params, splits,
-            "B-cal: Non-sequence (calibrated)"
+            "B-cal: Non-sequence (calibrated)", groups=groups
         )
     elif best_uses_pca:
         cal_result = calibrate_and_evaluate(
             None, y, default_xgb_params, splits,
             "A-cal: PCA+XGBoost (calibrated)",
             X_seq=X_seq, X_nonseq=X_nonseq, pca_variance=pca_var,
-            use_pca=True
+            use_pca=True, groups=groups
         )
     else:
         cal_result = calibrate_and_evaluate(
             X_all, y, default_xgb_params, splits,
-            "C-cal: Full model (calibrated)"
+            "C-cal: Full model (calibrated)", groups=groups
         )
     all_results.append(cal_result)
 
