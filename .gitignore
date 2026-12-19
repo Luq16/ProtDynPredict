@@ -4,4 +4,11 @@ __pycache__/
 data/
 models/
 results/
+!/results/
+/results/*
+!/results/ucec/
+/results/ucec/*
+!/results/ucec/supplementary/
+/results/ucec/supplementary/*
+!/results/ucec/supplementary/ucec_feature_sensitivity.csv
 .DS_Store
