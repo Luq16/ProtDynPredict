@@ -47,6 +47,21 @@ Two Methods sentences describe data provenance that the code does not do.
    bcm-ucec/UCEC-gene_rsem_removed_circRNA_tumor_normal_UQ_log2(x+1)_BCM.txt.gz.
    The source and its processing are now stated.
 
+3. Data Availability said the data were "accessed via the cptac Python
+   package (v0.9)". The only cptac on this machine is 1.5.14
+   (site-packages/cptac/version.py), which is the version that reproduced the
+   results. The source= argument this code depends on belongs to the 1.x
+   multi-source API, so v0.9 is not the version that produced these matrices.
+   Corrected to v1.5.14.
+
+A first run of this pass claimed that one quantification source "means the
+cross-cancer comparisons are not confounded by differences in upstream
+processing". That overreaches, and "upstream" was the wrong word: upstream of
+the computational pipeline is sample preparation and acquisition, which do
+differ across cohorts. A shared pipeline removes one source of confounding,
+not all of them. Reworded to claim only what it supports, with the residual
+differences named.
+
 No numbers change. This pass is descriptive only.
 """
 
@@ -93,15 +108,17 @@ DEFAULT_DOCX = (MANUSCRIPT /
 # single-run edits whose concatenation reads correctly; verified below.
 EDITS = [
     ("Quantitative proteomics data were obtained from CPTAC",
-     "package, which provides access to harmonized mass spectrometry-based "
-     "proteomics quantification. Where available, University of Michigan "
-     "(umich) source data were ",
-     "package. For all three cohorts, protein abundances were taken from the "
-     "University of Michigan (umich) source, which supplies median-normalized "
-     "protein-group abundances expressed as log2 ratios to a common reference "
-     "channel. Using a single quantification source for every cohort means "
-     "the cross-cancer comparisons are not confounded by differences in "
-     "upstream processing",
+     "matrices were retrieved using the cptac Python package, which provides "
+     "access to harmonized mass spectrometry-based proteomics quantification. "
+     "Where available, University of Michigan (umich) source data were ",
+     "matrices for all three cohorts were retrieved using the cptac Python "
+     "package from the University of Michigan (umich) source, which supplies "
+     "median-normalized protein-group abundances expressed as log2 ratios "
+     "relative to a pooled reference channel. Use of a consistent "
+     "quantification pipeline across cohorts reduced potential variability "
+     "attributable to differences in computational processing, although "
+     "differences in sample preparation, instrumentation, and batch "
+     "structure may remain",
      "Methods 2.1: umich named as the sole proteomics source (part 1)"),
 
     ("Quantitative proteomics data were obtained from CPTAC",
@@ -118,23 +135,36 @@ EDITS = [
      "RSEM estimates with circular RNA removed, upper-quartile normalized, "
      "log2(x+1) transformed, and annotated against GENCODE v34.",
      "Methods: transcriptomics source (bcm) and its processing stated"),
+
+    # ── Data Availability: the stated package version is not the one used ──
+    ("CPTAC proteomics data were accessed via the cptac Python package",
+     "accessed via the cptac Python package (v0.9).",
+     "accessed via the cptac Python package (v1.5.14).",
+     "Data Availability: cptac version corrected to the one installed"),
 ]
 
 # Sentences that must read correctly once the two part-edits are joined.
 EXPECT_PRESENT = [
-    "retrieved using the cptac Python package. For all three cohorts, protein "
-    "abundances were taken from the University of Michigan (umich) source, "
-    "which supplies median-normalized protein-group abundances expressed as "
-    "log2 ratios to a common reference channel. Using a single quantification "
-    "source for every cohort means the cross-cancer comparisons are not "
-    "confounded by differences in upstream processing. Proteins with greater "
-    "than 50% missing values across samples were excluded.",
+    "Protein-level abundance matrices for all three cohorts were retrieved "
+    "using the cptac Python package from the University of Michigan (umich) "
+    "source, which supplies median-normalized protein-group abundances "
+    "expressed as log2 ratios relative to a pooled reference channel. Use of "
+    "a consistent quantification pipeline across cohorts reduced potential "
+    "variability attributable to differences in computational processing, "
+    "although differences in sample preparation, instrumentation, and batch "
+    "structure may remain. Proteins with greater than 50% missing values "
+    "across samples were excluded.",
     "Baylor College of Medicine (bcm) source as gene-level RSEM estimates",
+    "cptac Python package (v1.5.14).",
 ]
 EXPECT_ABSENT = [
     "otherwise, harmonized datasets were retrieved",
     "Where available, University of Michigan",
     "access to harmonized mass spectrometry-based",
+    "cptac Python package (v0.9)",
+    # The overreach codex caught: a shared computational pipeline removes one
+    # source of confounding, not all of them.
+    "not confounded by differences in upstream processing",
 ]
 
 
@@ -278,10 +308,10 @@ def main():
     # file is written and the author accepts in Word.
     if "_v4_clean" in src.name:
         out = src.with_name(src.name.replace("_v4_clean",
-                                            "_v5_on_author_edits_tracked"))
+                                            "_v6_on_author_edits_tracked"))
         make_clean = False
     else:
-        out = src.with_name(src.name.replace("_v4_tracked", "_v5_tracked"))
+        out = src.with_name(src.name.replace("_v4_tracked", "_v6_tracked"))
         make_clean = True
     if out.name == src.name:
         raise SystemExit(f"cannot derive an output name from {src.name}")
